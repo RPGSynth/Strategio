@@ -1,0 +1,245 @@
+using Strategio;
+
+namespace SelfPlay;
+
+// Each seat has its own return. A Plague victory gives BOTH players -1,
+// and the last player of a round can open the next one.
+readonly record struct Values(float Zero, float One)
+{
+    public float For(int seat) => seat == 0 ? Zero : One;
+    public static Values Terminal(Match game)
+    {
+        if (game.PlagueWins) return new(-1, -1);
+        int score = game.Map.Scores[0].CompareTo(game.Map.Scores[1]);
+        return new(score, -score);
+    }
+}
+
+sealed class Node
+{
+    internal readonly Match State;
+    internal readonly Choice[] Choices;
+    internal readonly int Count;
+    readonly float[] prior;
+    readonly Node[] children;
+    internal readonly Node Parent;
+    int visits;
+    float sum0, sum1;
+    Values initial;
+    public int VisitsAt(int i) => children[i]?.visits ?? 0;
+
+    public Node(Match m, int k, Random rng, Node parent = null)
+    {
+        State = m;
+        Parent = parent;
+        if (m.Finished) return;
+        Choices = new Choice[k];
+        Count = Actions.Generate(m, rng, Choices);
+        if (Count == 0) throw new InvalidOperationException("No legal action in a live state.");
+        prior = new float[Count];
+        children = new Node[Count];
+    }
+
+    // One network evaluation per new leaf, amortized over many games.
+    // A small score/material estimate gives an untrained net a useful
+    // starting signal. Supervision always uses real game results.
+    public unsafe void Evaluate(float* prediction, Random rng, bool training)
+    {
+        if (State.Finished)
+        {
+            initial = Values.Terminal(State);
+            return;
+        }
+        int k = Choices.Length;
+        float noise = training && Parent == null ? .22f : 0;
+        Span<float> random = stackalloc float[Count];
+        float total = 0;
+        if (noise > 0)
+            for (int i = 0; i < Count; i++)
+            {
+                random[i] = -MathF.Log(1 - (float)(.999999 * rng.NextDouble()));
+                total += random[i];
+            }
+        // Temper the network prior during search. With a small search
+        // budget a premature spike can otherwise lock in the first tactic.
+        float norm = 0;
+        for (int i = 0; i < Count; i++)
+            norm += prior[i] = MathF.Sqrt(prediction[i]);
+        for (int i = 0; i < Count; i++)
+            prior[i] = (1 - noise) * prior[i] / norm + (noise == 0 ? 0 : noise * random[i] / total);
+        if (!training) return;
+        int seat = State.Seat;
+        float a = prediction[k + seat], b = prediction[k + 1 - seat];
+        float team = (float)State.Map.Combined / Territory.Unit - State.Map.Plagued;
+        float margin = (float)(State.Map.Scores[0] - State.Map.Scores[1]) / Territory.Unit;
+        for (int i = 0; i < 2; i++)
+        {
+            var tray = State.Tray(i);
+            for (int j = 0; j < tray.Count; j++)
+            {
+                margin += (1 - 2 * i) * tray[j].Cells.Length;
+                team += tray[j].Cells.Length;
+            }
+        }
+        float hint = MathF.Tanh(margin / 4f);
+        // Current points + unspent material, allowing for continuing growth.
+        // This is a leaf heuristic only. Final labels come from Match.
+        float risk = State.Setup.PlagueEnabled ?
+            .5f * (1 - MathF.Tanh((team - 2.7f * State.Remaining) / MathF.Sqrt(4 + 2 * State.Remaining))) : 0;
+        float difference = hint * (1 - risk);
+        initial = new(.68f * a + .32f * (difference - risk), .68f * b + .32f * (-difference - risk));
+    }
+
+    public Node Descend(Random rng, out int depth)
+    {
+        Node node = this;
+        depth = 0;
+        while (!node.State.Finished)
+        {
+            int seat = node.State.Seat, best = 0;
+            float explore = 2.4f * MathF.Sqrt(1 + node.visits);
+            float max = float.NegativeInfinity;
+            for (int i = 0; i < node.Count; i++)
+            {
+                var child = node.children[i];
+                float q = child == null ? node.initial.For(seat) - .04f :
+                    (seat == 0 ? child.sum0 : child.sum1) / child.visits;
+                float utility = q + explore * node.prior[i] / (1 + (child?.visits ?? 0));
+                if (utility > max) { best = i; max = utility; }
+            }
+            depth++;
+            if (node.children[best] == null)
+            {
+                // Sample a hypothetical response when the edge is first
+                // expanded. Never use the actual game's future random seed.
+                var next = node.State.Fork(rng.Next());
+                if (!node.Choices[best].Apply(next)) throw new InvalidOperationException("Illegal search action");
+                return node.children[best] = new Node(next, node.Choices.Length, rng, node);
+            }
+            node = node.children[best];
+        }
+        return node;
+    }
+
+    public void Backup()
+    {
+        for (Node node = this; node != null; node = node.Parent)
+        {
+            node.visits++;
+            node.sum0 += initial.Zero;
+            node.sum1 += initial.One;
+        }
+    }
+
+    public int PlayIndex(Random rng, int evalSeat)
+    {
+        if (evalSeat >= 0)
+        {
+            // Fixed benchmark: raw learned policy vs a random legal builder.
+            if (State.Seat != evalSeat)
+            {
+                int n = 0, selected = 0;
+                for (int i = 0; i < Count; i++)
+                    if (Choices[i].Kind == 0 && rng.Next(++n) == 0) selected = i;
+                return selected;
+            }
+            return Array.IndexOf(prior, prior.Max());
+        }
+        // Sample visit counts, cooling in the second half of a match.
+        float power = State.Turn * 2 < State.TotalTurns ? 1f : 2.5f;
+        Span<float> weights = stackalloc float[Count];
+        float sum = 0;
+        for (int i = 0; i < Count; i++) sum += weights[i] = MathF.Pow(VisitsAt(i), power);
+        float threshold = (float)rng.NextDouble() * sum;
+        for (int i = 0; i < Count; i++) if ((threshold -= weights[i]) <= 0 && weights[i] > 0) return i;
+        throw new InvalidOperationException("Empty search policy");
+    }
+}
+
+sealed class Actor
+{
+    readonly Random rng;
+    readonly Random deals;
+    readonly int min, max, k, evalSeat;
+    readonly double plagueRate;
+    readonly int[] deal = new int[21];
+    Match game;
+    Node root, leaf;
+    int evaluations, maxDepth;
+
+    public Actor(int seed, int min, int max, int k, double plagueRate, int evalSeat)
+    {
+        this.min = min;
+        this.max = max;
+        this.k = k;
+        this.plagueRate = plagueRate;
+        this.evalSeat = evalSeat;
+        rng = new Random(seed ^ 0x135799);
+        deals = new Random(seed);
+    }
+
+    void Start()
+    {
+        bool enabled = deals.NextDouble() < plagueRate;
+        int low = enabled ? Math.Max(min, Rules.Minimum) : min;
+        int w = deals.Next(low, max + 1);
+        int h = deals.Next(2) == 0 ? w : deals.Next(low, max + 1);
+        var rules = new Rules { Width = w, Height = h, Players = 2, PlagueEnabled = enabled };
+        game = new Match(rules, deals.Next(), deals.Next(2));
+        Array.Clear(deal);
+        foreach (var shape in game.Tray(0)) deal[Encoder.TypeOf(shape)]++;
+    }
+
+    public unsafe void Observe(byte* row, bool first)
+    {
+        if (first)
+        {
+            if (game == null || game.Finished) Start();
+            root = leaf = new Node(game, k, rng);
+            evaluations = 1;
+            maxDepth = 0;
+        }
+        else
+        {
+            leaf = root.Descend(rng, out int depth);
+            maxDepth = Math.Max(maxDepth, depth);
+            if (leaf.State.Finished)
+            {
+                // This slot is ignored on backup, and reusing its last
+                // observation keeps all CUDA batches a fixed shape.
+                return;
+            }
+            evaluations++;
+        }
+        Encoder.Write(row, max, leaf.State, leaf, deal);
+    }
+
+    public unsafe void Accept(float* prediction, bool first)
+    {
+        leaf.Evaluate(prediction, rng, evalSeat < 0);
+        if (!first) leaf.Backup();
+    }
+
+    public unsafe void Commit(float* output, int sims)
+    {
+        int selected = root.PlayIndex(rng, evalSeat);
+        for (int i = 0; i < k; i++)
+            output[i] = i < root.Count && sims > 0 ? root.VisitsAt(i) / (float)sims : 0;
+        float* info = output + k;
+        info[0] = game.Seat;
+        info[2] = game.Setup.PlagueEnabled ? 1 : 0;
+        info[3] = game.Setup.Width; info[4] = game.Setup.Height;
+        info[5] = game.Turn; info[6] = game.TotalTurns;
+        info[7] = (float)game.Map.Scores[0] / Territory.Unit;
+        info[8] = (float)game.Map.Scores[1] / Territory.Unit;
+        info[9] = game.Map.Plagued;
+        var action = root.Choices[selected];
+        info[10] = action.Kind;
+        info[11] = evaluations;
+        info[12] = maxDepth;
+        if (!action.Apply(game) || game.Scouting) throw new InvalidOperationException("Illegal self-play move");
+        info[1] = !game.Finished ? 0 : game.PlagueWins ? 4 :
+            game.Map.Scores[0] > game.Map.Scores[1] ? 1 : game.Map.Scores[1] > game.Map.Scores[0] ? 2 : 3;
+        root = leaf = null;
+    }
+}

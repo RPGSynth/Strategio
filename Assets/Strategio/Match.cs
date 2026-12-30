@@ -154,9 +154,9 @@ namespace Strategio
         }
 
         static readonly Shape single = new Shape(new[] { new Cell(0, 0) });
-        readonly List<Move> history = new List<Move>();
+        readonly List<Move> history;
         readonly List<Shape>[] trays;
-        readonly HashSet<int> shields = new HashSet<int>();
+        readonly HashSet<int> shields;
         readonly int[] attacks, lastHit, lastTurn, tiles;
         readonly Plague plague;
         int unspent;
@@ -165,6 +165,8 @@ namespace Strategio
         public Match(Rules rules, int seed, int openingSeat = 0)
         {
             Setup = rules.Validated();
+            history = new List<Move>();
+            shields = new HashSet<int>();
             OpeningSeat = Math.Clamp(openingSeat, 0, Setup.Players - 1);
             openers = DrawOrder(Setup, seed, OpeningSeat);
             Board = new int[Setup.Width, Setup.Height];
@@ -182,6 +184,40 @@ namespace Strategio
                 unspent = deal.Sum(s => s.Cells.Length) * n;
             }
             Refresh();
+        }
+
+        // Search can sample a different future for the Plague without
+        // changing the original deal, seat order or any previous outbreak.
+        public Match Fork(int? simulatedPlagueSeed = null) => new Match(this, simulatedPlagueSeed);
+
+        Match(Match source, int? simulatedPlagueSeed)
+        {
+            Setup = source.Setup.Validated();
+            OpeningSeat = source.OpeningSeat;
+            openers = source.openers;
+            Board = (int[,])source.Board.Clone();
+            PieceId = (int[,])source.PieceId.Clone();
+            lastHit = (int[])source.lastHit.Clone();
+            lastTurn = (int[])source.lastTurn.Clone();
+            attacks = (int[])source.attacks.Clone();
+            tiles = (int[])source.tiles.Clone();
+            shields = new HashSet<int>(source.shields);
+
+            // Committed moves, shapes and territory maps are read-only
+            // snapshots. Each branch replaces its map on its next move.
+            history = new List<Move>(source.Turn + 1);
+            history.AddRange(source.history);
+            trays = new List<Shape>[Setup.Players];
+            for (int i = 0; i < trays.Length; i++) trays[i] = new List<Shape>(source.trays[i]);
+            Map = source.Map;
+            Hand = source.Hand;
+            Selected = source.Selected;
+            SingleFallback = source.SingleFallback;
+            plague = source.plague?.Fork(simulatedPlagueSeed);
+            unspent = source.unspent;
+            rewound = source.rewound;
+            Scouting = source.Scouting;
+            Filled = source.Filled;
         }
 
         List<Shape> DealShapes(Random rng)

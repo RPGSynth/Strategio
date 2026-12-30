@@ -1,0 +1,74 @@
+# Strategio self-play
+
+This trainer learns 1v1 Strategio through games against itself. It runs separately from the desktop player and Unity. It uses the same C# game rules, including the victory check after the last Plague response.
+
+## Start on Windows
+
+Use a .NET 8 compatible SDK and Python with NumPy and PyTorch. The tested GPU environment used Python 3.12, NumPy 2.5.2 and PyTorch 2.11.0+cu128 on an RTX 4080 SUPER. Use a CUDA build of PyTorch for NVIDIA acceleration. The CPU path is useful for tests.
+
+From the repository root, with the intended Python environment activated, use PowerShell.
+
+```powershell
+.\Training\Run.ps1 -Background
+.\Training\Run.ps1 -Mode Status
+.\Training\Run.ps1 -Mode Stop
+```
+
+The first command starts training and resumes from the latest checkpoint if one exists. The other two commands inspect progress and request a clean stop. Use `-Python 'C:\path\to\python.exe'` to select an interpreter explicitly. Without `-Background`, the trainer reports progress in the terminal and Ctrl+C requests a checkpoint.
+
+The [local dashboard](http://127.0.0.1:8756/) works while training runs. It shows a sampled position, exact scores, completed games, move rates, network updates, model losses and the outcome split. It polls every 1.6 seconds. Consecutive samples may come from different games. Closing the page leaves training running. To review a finished run, use `.\Training\Run.ps1 -Mode Monitor`.
+
+### Windows launcher settings
+
+| Setting | Default | Meaning |
+| --- | ---: | --- |
+| `-Games` | 1000000 | Lifetime target, checked after each batch |
+| `-Minutes` | 120 | Time limit per launch, 0 to use only the game target |
+| `-Actors` | 256 | Concurrent games, one GPU batch |
+| `-Threads` | 12 | Maximum CPU parallelism in the simulator |
+| `-Sims` | 16 | Tree simulations per played move |
+| `-MinSide`, `-MaxSide` | 8, 20 | Inclusive width and height range |
+| `-Port` | 8756 | Dashboard bound to loopback, 0 to disable |
+| `-Run` | Training/runs/duels | Local files for this experiment |
+
+Use a different directory to start from scratch. Increase the lifetime target to keep training a completed network. A batch can cross the game target by up to one game per actor. No scheduled tasks are installed.
+
+## How learning works
+
+- Each game randomizes the deal, opener, dimensions and Plague setting. Half of boards are deliberately square. The rest draw their dimensions independently. The default Plague probability is 50%. The simulator enforces the game's board limits, including a minimum side of 8 with Plague.
+- Both seats use the same residual convolutional network. Inputs are relative to the acting player. They include the board and piece connections, territory ownership and splits, shields, both exact scores scaled by the square root of the area, protected seats, siege budgets, turn order, the full shape inventories and the starting deal. A dedicated input identifies Plague mode even before any black tile appears.
+- The agents never spend a turn or shape to scout. They can build in any orientation, siege, fortify or pass. The candidate generator samples up to 24 different legal choices per position. It cycles through distinct shapes and retains room for tactics. This trades exhaustive coverage for speed.
+- Each actor builds a fresh Monte Carlo tree. A PUCT rule combines the policy prior with accumulated returns. The root adds exploration noise. Expanding an edge plays a real move on an independent match fork, sampling a hypothetical Plague response. The tree keeps one sample per edge and never receives the live future seed.
+- A nonterminal leaf combines 68% learned value with 32% of an estimate based on score, unspent material and Plague risk. Its growth estimate uses 2.7 tiles per remaining turn. Terminal values come directly from the game. Search tracks both seats separately because turns can repeat and the Plague can defeat both players.
+- The policy learns from root visit counts. Early moves sample those counts directly. The second half raises them to the power 2.5 to favour stronger moves. The value head predicts both terminal outcomes. A win is +1, a loss is −1 and a shared first place is 0 for each. The Plague wins equal collective scores and gives both players −1.
+- Only completed trajectories enter the 65,536-position replay buffer. AdamW optimizes policy cross-entropy, squared value error and a small entropy bonus. A fixed-size shared-memory buffer and pipe signals connect the parallel .NET worker to PyTorch. GPU runs use BF16 autocasting and CUDA graph replay.
+
+## Checkpoints and benchmarks
+
+`latest.pt` stores the network, optimizer, counters, configuration and metrics. The launcher saves every 500 batches or 90 seconds, whichever comes first, and on a clean stop. Resuming starts fresh games and refills replay. Partially played matches and replay entries are transient. `best.pt` keeps the checkpoint with the highest measured benchmark credit. Logs and weights stay outside Git.
+
+Every 1,000 batches the launcher evaluates the raw policy without tree search on paired test deals, switching seats. The opponent chooses a random legal build from the candidate set. Win credit is 1 for outright victory, 0.5 for shared first and 0 for defeat, including Plague victories. The dashboard reports average credit. This is a simple baseline. Use fresh seeds to check generalization and stronger opponents before drawing conclusions about human play.
+
+For a separate benchmark of the latest checkpoint with fresh deals after stopping the trainer, run the following command. This example matches the launcher dimensions.
+
+```powershell
+python Training/train.py --run Training/runs/duels --evaluate --actors 256 --min-side 8 --max-side 20 --eval-seed 950117
+```
+
+## Verification and customization
+
+```powershell
+dotnet run -c Release --project Checks
+dotnet build -c Release Training
+dotnet Training/bin/Release/net8.0/SelfPlay.dll --test
+python Training/test_training.py
+python Training/train.py --help
+```
+
+Direct Python runs offer separate settings for search breadth, batch size, replay capacity, learning rate, evaluation frequency and Plague probability. Their defaults are smaller than the Windows launcher preset. For a small CPU smoke test, use a fresh directory.
+
+```powershell
+python Training/train.py --run Training/runs/smoke --cpu --actors 8 --sims 4 --batch 32 --games 40 --max-side 10 --port 0
+```
+
+For larger boards, increase the maximum side up to 64 and reduce actors, batch and replay as needed. The packed observation takes `384 + 48 × candidates + 12 × max_side²` bytes per position, before targets, pending matches and network activations. GPU compute and memory depend on the padded maximum side. The same network supports different board dimensions.

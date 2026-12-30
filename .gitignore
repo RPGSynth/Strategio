@@ -52,3 +52,9 @@ Checks/bin/
 Desktop/*.cso
 !Desktop/Strategio.csproj
 !Checks/Checks.csproj
+!Training/SelfPlay.csproj
+Training/bin/
+Training/runs/
+Training/.venv/
+Training/__pycache__/
+Training/*.pt

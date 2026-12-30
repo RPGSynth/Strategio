@@ -338,7 +338,7 @@ static partial class Tests
     {
         if (args.Contains("--plague")) { PlagueSimulation.Run(args.Contains("--holdout"), args.Contains("--longest")); return; }
         if (args.Contains("--balance")) { Balance.Run(args.Contains("--compare"), args.Contains("--holdout")); return; }
-        Score(); Combat(); Exploits(); Rounds(); Outbreaks(); UI();
+        Score(); Combat(); Exploits(); Rounds(); Outbreaks(); Forks(); UI();
         Console.WriteLine($"{checks:N0} assertions passed, including 180 full matches, scoring fixtures and UI checks.");
     }
 }

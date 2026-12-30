@@ -1,0 +1,155 @@
+using Strategio;
+
+namespace SelfPlay;
+
+// Pack one observation into a mapped row. The network gets the exact map for
+// free, both trays and the original deal. No seed or future draws are exposed.
+static class Encoder
+{
+    internal const int Globals = 96, ActionShorts = 24, Planes = 12;
+    public static int Bytes(int side, int k) => 4 * Globals + 2 * ActionShorts * k + side * side * Planes;
+
+    static int Mask(Shape s)
+    {
+        int bits = 0;
+        foreach (var p in s.Cells) bits |= 1 << (5 * p.y + p.x);
+        return bits;
+    }
+
+    // Enumerate the 21 free polyominoes through size five. Index by a
+    // normalized bitmask so rotations/reflections share one inventory slot.
+    static readonly Dictionary<int, int> Types = IndexShapes();
+    static Dictionary<int, int> IndexShapes()
+    {
+        var index = new Dictionary<int, int>();
+        var queue = new Queue<Shape>();
+        queue.Enqueue(new Shape(new[] { Cell.zero }));
+        int type = 0;
+        while (queue.TryDequeue(out var shape))
+        {
+            if (index.ContainsKey(Mask(shape))) continue;
+            for (int i = 0; i < 4; i++)
+            {
+                index[Mask(shape)] = index[Mask(shape.Flip())] = type;
+                shape = shape.Rotate(true);
+            }
+            type++;
+            if (shape.Cells.Length == 5) continue;
+            foreach (var p in shape.Cells)
+                foreach (var side in Cell.Sides)
+                    if (!shape.Cells.Contains(p + side)) queue.Enqueue(new Shape(shape.Cells.Append(p + side)));
+        }
+        if (type != 21) throw new InvalidOperationException("Unexpected inventory vocabulary.");
+        return index;
+    }
+
+    public static int TypeOf(Shape shape) => Types[Mask(shape)];
+
+    public static unsafe void Write(byte* row, int side, Match game, Node node, int[] deal)
+    {
+        int me = game.Seat, other = 1 - me;
+        var map = game.Map;
+        int w = game.Setup.Width, h = game.Setup.Height;
+        int k = node.Choices.Length;
+        new Span<byte>(row, Bytes(side, k)).Clear();
+        float* g = (float*)row;
+        float unit = MathF.Sqrt(w * h);
+        g[0] = game.Setup.PlagueEnabled ? 1 : 0;
+        g[1] = w / 64f; g[2] = h / 64f;
+        g[3] = game.Turn / (float)game.TotalTurns;
+        g[4] = game.FinalRound ? 1 : 0;
+        g[5] = game.Remaining > 1 && game.SeatAt(game.Turn + 1) == me ? 1 : 0;
+        g[6] = game.SingleFallback ? 1 : 0;
+        g[7] = game.Setup.Deal / 256f;
+        g[8] = map.Plagued / unit;
+        g[9] = game.Filled / unit;
+        for (int i = 0; i < 2; i++)
+        {
+            int seat = me ^ i;
+            int baseIndex = 10 + i * 7;
+            g[baseIndex] = (float)map.Scores[seat] / Territory.Unit / unit;
+            g[baseIndex + 1] = game.TileCount(seat) / unit;
+            g[baseIndex + 2] = game.SiegeLeft(seat) / 3f;
+            g[baseIndex + 3] = game.Protected(seat) ? 1 : 0;
+            var tray = game.Tray(seat);
+            g[baseIndex + 4] = tray.Count / (float)game.Setup.Deal;
+            int tiles = 0;
+            for (int j = 0; j < tray.Count; j++)
+            {
+                var shape = tray[j];
+                g[32 + i * 21 + TypeOf(shape)] += 1;
+                tiles += shape.Cells.Length;
+            }
+            g[baseIndex + 5] = tiles / unit;
+            g[baseIndex + 6] = g[baseIndex] + tiles / unit;
+        }
+        g[24] = g[10] - g[17];
+        g[25] = g[10] + g[17] - g[8];
+        g[26] = g[16] - g[23];
+        g[27] = game.Remaining / unit;
+        g[28] = game.Turn % 2;
+        g[29] = me == game.OpeningSeat ? 1 : 0;
+        g[30] = game.Round / (float)game.Setup.Deal;
+        g[31] = (w * h - game.Filled - map.Plagued) / (float)(w * h);
+        for (int i = 0; i < deal.Length; i++) g[74 + i] = deal[i];
+
+        short* actions = (short*)(g + Globals);
+        byte* board = (byte*)(actions + k * ActionShorts);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                byte* a = board + Planes * (y * side + x);
+                a[0] = 1;
+                int seat = game.Board[x, y], id = game.PieceId[x, y];
+                if (seat >= 0)
+                {
+                    a[seat == me ? 1 : 2] = 1;
+                    if (game.Fortified(id)) a[8] = 1;
+                    a[9] = (byte)game.SizeOf(id);
+                    if (x + 1 < w && game.PieceId[x + 1, y] == id) a[10] = 1;
+                    if (y + 1 < h && game.PieceId[x, y + 1] == id) a[11] = 1;
+                }
+                else if (seat == Plague.Black) a[3] = 1;
+                if (map.Owner[x, y] >= 0) a[map.Owner[x, y] == me ? 4 : 5] = 1;
+                if (map.SharedBy[x, y] != 0) a[6] = 1;
+                if (map.Enclosed[x, y]) a[7] = 1;
+            }
+
+        Span<Cell> cells = stackalloc Cell[5];
+        for (int i = 0; i < node.Count; i++)
+        {
+            short* a = actions + i * ActionShorts;
+            var move = node.Choices[i];
+            int count = move.CopyCells(game, cells);
+            a[5] = 1;
+            a[6 + move.Kind] = 1;
+            a[10] = (short)move.Cost(game);
+            a[11] = (short)count;
+            a[12] = (short)move.X;
+            a[13] = (short)move.Y;
+            a[14] = (short)TypeOf(game.Bag[move.Slot]);
+            for (int j = 0; j < count; j++)
+            {
+                var p = cells[j];
+                a[j] = (short)(1 + p.x + side * p.y);
+                if (game.Map.Enclosed[p.x, p.y]) a[15]++;
+                if (p.x == 0 || p.y == 0 || p.x == w - 1 || p.y == h - 1) a[16]++;
+                foreach (var d in Cell.Sides)
+                {
+                    var q = p + d;
+                    if (!q.Inside(w, h)) continue;
+                    int neighbor = game.Board[q.x, q.y];
+                    if (neighbor == me) a[17]++;
+                    if (neighbor == other) a[18]++;
+                    if (neighbor == Plague.Black) a[19]++;
+                    q += new Cell(-d.y, d.x);
+                    if (!q.Inside(w, h)) continue;
+                    if (game.Board[q.x, q.y] == me) a[20]++;
+                    if (game.Board[q.x, q.y] == other) a[21]++;
+                }
+                if (game.Fortified(game.PieceId[p.x, p.y])) a[22] = 1;
+                if (game.Map.Owner[p.x, p.y] == me) a[23]++;
+            }
+        }
+    }
+}

@@ -75,6 +75,10 @@ Fractions count exactly for ranking, with up to two decimals shown on screen. Wh
 | Zoom, pan and fit | Wheel, middle-drag or arrow keys, R |
 | Help, pause and fullscreen | F1, Esc, F11 |
 
+## Train an AI
+
+[Run the 1v1 self-play trainer](Training/README.md) to learn on randomized boards with and without the Plague. Both agents see scores and territory for free. The local dashboard shows a sampled match, learning curves and progress against a random builder. Training runs separately from the playable app.
+
 ## Build on Windows
 
 The Windows player uses .NET 8, WinForms and Direct3D 11. Install a .NET 8-compatible SDK and the Windows SDK with fxc.exe. Run these commands in PowerShell at the repository root.

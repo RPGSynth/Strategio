@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Assets/Strategio/Match.cs;../Assets/Strategio/Plague.cs;../Assets/Strategio/Territory.cs;../Assets/scripts/Palette/RandomPolyomino.cs"/>
+  </ItemGroup>
+</Project>

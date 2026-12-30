@@ -1,0 +1,125 @@
+using Strategio;
+
+namespace SelfPlay;
+
+static class WorkerTests
+{
+    static void Check(bool ok, string issue)
+    {
+        if (!ok) throw new InvalidOperationException("Worker self-test failed: " + issue);
+    }
+
+    public static unsafe int Run()
+    {
+        const int side = 16, k = 16, sims = 8;
+        byte* row = stackalloc byte[Encoder.Bytes(side, k)];
+        float* globals = (float*)row;
+        short* moves = (short*)(globals + Encoder.Globals);
+        byte* board = (byte*)(moves + k * Encoder.ActionShorts);
+        var rng = new Random(4080);
+        int kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
+        for (int seed = 0; seed < 48; seed++)
+        {
+            var (w, h, plague) = (seed % 4) switch
+            {
+                0 => (4, 4, false),
+                1 => (8, 8, true),
+                2 => (13, 9, false),
+                _ => (9, 13, true)
+            };
+            var game = new Match(new Rules { Width = w, Height = h, Players = 2, PlagueEnabled = plague }, seed, seed / 2 % 2);
+            int[] deal = new int[21];
+            foreach (var shape in game.Bag) deal[Encoder.TypeOf(shape)]++;
+            while (!game.Finished)
+            {
+                int seat = game.Seat, turn = game.Turn;
+                var hand = game.Hand;
+                var node = new Node(game, k, rng);
+                Encoder.Write(row, side, game, node, deal);
+                float scale = MathF.Sqrt(w * h);
+                Check(globals[0] == (plague ? 1 : 0) && globals[8] == game.Map.Plagued / scale, "Plague observation");
+                Check(globals[6] == (game.SingleFallback ? 1 : 0), "fallback flag");
+                for (int x = 0; x < side; x++)
+                    for (int y = 0; y < side; y++)
+                    {
+                        byte* p = board + (y * side + x) * Encoder.Planes;
+                        Check((p[0] != 0) == (x < w && y < h), "board padding");
+                        if (p[0] == 0) continue;
+                        int owner = game.Board[x, y];
+                        Check((p[1] != 0) == (owner == seat) && (p[2] != 0) == (owner == 1 - seat) &&
+                            (p[3] != 0) == (owner == Plague.Black), "seat-relative tiles");
+                    }
+                for (int i = 0; i < 2; i++)
+                    Check(globals[10 + 7 * i] == (float)game.Map.Scores[seat ^ i] / Territory.Unit / scale, "relative score");
+                int build = -1;
+                for (int j = 0; j < k; j++)
+                {
+                    short* action = moves + j * Encoder.ActionShorts;
+                    Check(action[5] == (j < node.Count ? 1 : 0), "legal mask or stale padding");
+                    if (j >= node.Count) continue;
+                    var move = node.Choices[j];
+                    var cells = move.Cells(game);
+                    Check(move.Kind is >= 0 and <= 3 && action[6 + move.Kind] == 1, "action type");
+                    Check(action[10] == game.Bag[move.Slot].Cells.Length && action[11] == cells.Length, "action cost or footprint");
+                    var branch = game.Fork();
+                    Check(move.Apply(branch) && !branch.Scouting && branch.Turn == turn + 1, "illegal action or Scout");
+                    if (move.Kind is 1 or 2)
+                        Check(cells.Distinct().Count() == game.SizeOf(game.PieceId[move.X, move.Y]), "incomplete target");
+                    for (int t = 0; t < cells.Length; t++)
+                    {
+                        var p = cells[t];
+                        Check(action[t] == 1 + p.x + side * p.y, "padded action coordinate");
+                        if (move.Kind == 0) Check(branch.PieceId[p.x, p.y] == turn + 1, "transformed shape");
+                        else Check(game.PieceId[p.x, p.y] == game.PieceId[move.X, move.Y], "partial tactical target");
+                    }
+                    if (move.Kind == 0) build = j;
+                    kinds |= 1 << move.Kind;
+                    tested++;
+                }
+                Check(build >= 0 && game.Turn == turn && game.Hand == hand, "generation modified state or omitted placement");
+                if (game.SingleFallback)
+                {
+                    Check(node.Choices[build].Cells(game).Length == 1, "single-square rescue");
+                    rescues++;
+                }
+                int pick = w == 4 ? build : rng.Next(node.Count);
+                Check(node.Choices[pick].Apply(game), "commit");
+            }
+            int sign = game.Map.Scores[0].CompareTo(game.Map.Scores[1]);
+            bool lost = plague && game.Map.Combined <= game.Map.Plagued * Territory.Unit;
+            Check(Values.Terminal(game) == (lost ? new Values(-1, -1) : new Values(sign, -sign)), "terminal returns");
+            if (lost) losses++;
+            else if (sign != 0) wins++;
+        }
+        Check(kinds == 15 && losses > 0 && wins > 0 && rescues > 0, "missing outcome, tactic or fallback coverage");
+
+        // Drive the same observation / reply cycle as the mapped worker using
+        // uniform policy weights and neutral value estimates in place of CUDA.
+        var actor = new Actor(105, 4, side, k, .5, -1);
+        float* reply = stackalloc float[k + 13];
+        for (int turn = 0; turn < 96; turn++)
+        {
+            int legal = 0;
+            for (int j = 0; j <= sims; j++)
+            {
+                actor.Observe(row, j == 0);
+                int count = 0;
+                while (count < k && moves[count * Encoder.ActionShorts + 5] != 0) count++;
+                if (j == 0) legal = count;
+                for (int i = 0; i < k; i++) reply[i] = i < count ? 1f / count : 0;
+                reply[k] = reply[k + 1] = 0;
+                actor.Accept(reply, j == 0);
+            }
+            actor.Commit(reply, sims);
+            float sum = 0;
+            for (int i = 0; i < k; i++)
+            {
+                Check(reply[i] >= 0 && (i < legal || reply[i] == 0), "visits to padded actions");
+                sum += reply[i];
+            }
+            Check(sum == 1 && reply[k + 12] >= 1, "search depth or normalized visit count");
+        }
+        Console.WriteLine($"Worker self-test passed: {tested} choices, {rescues} rescues, {losses} Plague losses, 96 searches.");
+        return 0;
+    }
+}

@@ -36,6 +36,17 @@ namespace Strategio
                 crowding * (.145 + .18 * length + .012 * setup.Players + .35 * largeTable);
         }
 
+        // Only the starting deck is shared. Each branch has its own
+        // candidate list, including when several searches run concurrently.
+        internal Plague Fork(int? simulatedSeed) => new Plague(this, simulatedSeed ?? seed);
+
+        Plague(Plague source, int matchSeed)
+        {
+            pool = source.pool;
+            seed = matchSeed;
+            extraDraws = source.extraDraws;
+        }
+
         static bool Touches(int[,] board, Cell p)
         {
             foreach (var side in Cell.Sides)
