@@ -26,9 +26,15 @@ const store = (k,v) => {try{localStorage.setItem("duel."+k,v)}catch{}};
 const fragment = location.hash.slice(1);
 
 let key = fragment || read("key") || "";
-const autoWatch=new URLSearchParams(location.search).get("watch")==="1";
-const clientKey=autoWatch?"watchClient":"client";
-const client = read(clientKey) || Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,"0")).join("");
+const query=new URLSearchParams(location.search);
+const autoWatch=query.get("watch")==="1";
+const side=Number(query.get("size"));
+const preset=autoWatch && Number.isInteger(side) && side>=8 && side<=20;
+const withPlague=query.get("plague")!=="0";
+const clientKey=preset ? "watchClient."+side+"."+Number(withPlague) : autoWatch?"watchClient":"client";
+// Opening a keyed preset starts a fresh table. Reloading the page resumes it.
+const savedClient=preset && fragment ? null : read(clientKey);
+const client = savedClient || Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,"0")).join("");
 store(clientKey,client);
 let game, policy, revision, busy = false, inGame = false, connected = false;
 let slot = 0, transform = 0, kind = 0, aim = null, map = false, zoom = false, toastTimer;
@@ -62,7 +68,7 @@ $("help").onclick=()=>dialog("How to play",
   "<p><strong>Win territory.</strong> Exposed tiles earn one point. Block every horizontal and vertical route to the edge. The player with more distinct boundary tiles claims the empty squares and keeps their own enclosed pieces. Tied leaders split the space.</p>"+
   "<p><strong>The Plague.</strong> Black squares are permanent. They spread after every turn, with a 5% chance to jump. They never score for you or help seal a wall. Beat the black count together, then outscore Crimson. The Plague wins equal totals. When the players beat it but tie each other, they share first place.</p>"+
   "<p><strong>Wide boards.</strong> When both dimensions exceed 10, the Plague favors smaller shapes. A siege that clears at least two tiles increases that effect for the immediate draw and the next one.</p>"+
-  "<p><strong>Intelligence.</strong> You see tile counts. Scout to reveal exact scores for one turn. Crimson knows both scores for free. Everyone must build in the final round.</p>"+
+  "<p><strong>Intelligence.</strong> In a duel, Scout reveals exact scores for one turn. The AI always sees both scores, the Plague count and the combined lead or deficit. Everyone must build in the final round.</p>"+
   "<p><strong>Best policy.</strong> Refresh loads the saved benchmark leader for the next AI move. The percentage is its credit against a random builder. Shared wins count half.</p>");
 async function post(op, params={}) {
   const response = await fetch("/api", {method:"POST", cache:"no-store",
@@ -159,7 +165,7 @@ function dimensions() {
   for(const name of ["width","height"]) {
     const n=Number($(name).value);
     $(name).value=Math.max(8,Math.min(20,Math.round(n)||12));
-    store(name,$(name).value);
+    if(!preset)store(name,$(name).value);
   }
   for(const button of document.querySelectorAll(".stepper button")) {
     const n=Number($(button.dataset.field).value);
@@ -174,7 +180,7 @@ function dimensions() {
   if(!inGame)art();
 }
 for(const id of ["width","height"]){
-  $(id).value=read(id)||"12";
+  $(id).value=preset ? String(side) : read(id)||"12";
   $(id).onchange=dimensions;
 }
 document.querySelectorAll(".stepper button").forEach(button=>button.onclick=()=>{
@@ -182,11 +188,11 @@ document.querySelectorAll(".stepper button").forEach(button=>button.onclick=()=>
   input.value=Number(input.value)+Number(button.dataset.dir);
   dimensions();
 });
-$("plague").setAttribute("aria-checked",read("plague")||"true");
+$("plague").setAttribute("aria-checked",preset ? String(withPlague) : read("plague")||"true");
 $("plague").onclick=()=>{
   const value=String(!prefersPlague());
   $("plague").setAttribute("aria-checked",value);
-  store("plague",value);
+  if(!preset)store("plague",value);
   dimensions();
 };
 function showLobby() {
