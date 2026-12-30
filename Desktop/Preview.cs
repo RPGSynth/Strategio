@@ -30,15 +30,18 @@ namespace Strategio
             Render("Play");
             int[] xs = { 640, 780, 930, 620, 930, 785, 765, 940, 640, 760, 930, 605 };
             int[] ys = { 304, 300, 300, 460, 460, 465, 610, 625, 625, 175, 185, 170 };
-            for (int i = 0; i < xs.Length; i++) Render("", "", xs[i], ys[i], true);
+            for (int i = 0; i < xs.Length; i++)
+            {
+                Render("", "", xs[i], ys[i], true);
+                Render("", "Enter");
+            }
             Render("Match", "", 802, 723);
             Render("Fortify", "G");
             Render("", "Escape");
             Render("", "X");
             Render("Siege", "5", 768, 195);
             Render("", "Escape");
-            Render("Consent", "U");
-            Render("", "Escape");
+            BuildNext(13 * 16 + 7, previewOnly: true);
             Render("Scout", "T");
             Render("", "Enter");
             Render("Territory");
@@ -47,14 +50,21 @@ namespace Strategio
             Render("Pause", "Escape");
 
             // Exercise opening tactics on the random seed through the real UI.
-            app = new Table(r.Canvas) { Seed = 312 };
-            Render("", "Enter");
-            var duel = app.Game;
-            if (duel.Turn != 0 || duel.LastGrowth != Plague.Growth.Seed || duel.LastBlack.Count == 0)
-                throw new InvalidOperationException("The Plague must start before the first move.");
-            var target = duel.LastBlack[0];
-            int opening = duel.PieceId[target.x, target.y];
-            if (opening >= 0 || duel.Fortified(opening)) throw new InvalidOperationException("Expected an unshielded opening piece.");
+            Match duel = null;
+            Cell target = default;
+            int opening = 0;
+            void StartTactics(int rounds = 0)
+            {
+                app = new Table(r.Canvas) { Seed = 312 };
+                app.Options.Rounds = rounds;
+                Render("", "Enter");
+                duel = app.Game;
+                if (duel.Turn != 0 || duel.LastGrowth != Plague.Growth.Seed || duel.LastBlack.Count == 0)
+                    throw new InvalidOperationException("The Plague must start before the first move.");
+                target = duel.LastBlack[0];
+                opening = duel.PieceId[target.x, target.y];
+                if (opening >= 0 || duel.Fortified(opening)) throw new InvalidOperationException("Expected an unshielded opening piece.");
+            }
             int X(int col) => (int)(426 + 724d / app.Game.Setup.Width * (col + .5));
             int Y(int row) => (int)(81 + 724d / app.Game.Setup.Height * (row + .5));
             void PlayTactic(bool shield, bool pierce = false)
@@ -80,20 +90,28 @@ namespace Strategio
                             if (duel.CanPierce)
                                 Render(shield ? "Reinforce" : choice ? "TargetShield" : "AttackSeed", "", X(pivot.x), Y(pivot.y));
                             Render("", "", X(pivot.x), Y(pivot.y), true);
+                            if (duel.Turn != turn || duel.Filled != before || duel.Fortified(opening) != choice)
+                                throw new InvalidOperationException("A tactic preview changed the board.");
                             if (choice)
                             {
                                 Render(duel.CanPierce ? "ShieldAttack" : "PenultimateShield");
+                                Render("", "Enter");
+                                if (duel.Turn != turn) throw new InvalidOperationException("A shield attack requires an explicit choice.");
                                 if (!duel.CanPierce)
                                 {
-                                    Render("", "", 975, 520, true);
+                                    Render("", "", 1384, 620, true);
+                                    Render("", "Enter");
                                     if (duel.Turn != turn) throw new InvalidOperationException("Insufficient turns for a direct attack.");
                                 }
                                 Render("", "Escape");
                                 if (duel.Turn != turn || !duel.Fortified(opening))
                                     throw new InvalidOperationException("Cancelling a shield attack changed the board.");
                                 Render("", "", X(pivot.x), Y(pivot.y), true);
-                                Render("", "", pierce ? 975 : 625, 520, true);
+                                Render("", "", 1384, pierce ? 620 : 525, true);
+                                if (duel.Turn != turn || !duel.Fortified(opening))
+                                    throw new InvalidOperationException("Choosing an attack must wait for confirmation.");
                             }
+                            Render("", "", 1384, 755, true);
                             if (duel.LastActionTurn != turn + 1 || duel.SkipCount(actor) != skips ||
                                 duel.Filled != before + (shield ? 0 : cost) ||
                                 duel.Fortified(opening) != shield)
@@ -103,34 +121,27 @@ namespace Strategio
                 }
                 throw new InvalidOperationException("No placement beside the Plague.");
             }
+            StartTactics();
             PlayTactic(false);
             if (duel.LastGrowth != Plague.Growth.Seed || duel.LastBlack.Count == 0 ||
                 duel.Map.Plagued != duel.LastBlack.Count || duel.PieceId[target.x, target.y] == opening)
                 throw new InvalidOperationException("A fresh seed must replace the cleared Plague.");
             Render("Return");
-            Render("", "U");
-            Render("", "", 901, 570, true);
-            if (duel.Turn != 0 || duel.PieceId[target.x, target.y] != opening || duel.LastGrowth != Plague.Growth.Seed)
-                throw new InvalidOperationException("Undo failed to restore the seed.");
+            StartTactics();
             PlayTactic(true);
-            if (duel.CanUndo) throw new InvalidOperationException("A replay cannot be undone.");
             Render("Shielded");
             if (duel.TargetError(target, true) == null) throw new InvalidOperationException("Shields cannot stack.");
             PlayTactic(false);
             if (duel.PieceId[target.x, target.y] != opening) throw new InvalidOperationException("Shield break removed its target.");
             Render("Broken");
-            Render("", "U");
-            Render("", "", 901, 570, true);
-            if (!duel.Fortified(opening)) throw new InvalidOperationException("Undo failed to restore the shield.");
+            StartTactics();
+            PlayTactic(true);
             PlayTactic(false, true);
             if (duel.PieceId[target.x, target.y] == opening) throw new InvalidOperationException("Direct attack left its target.");
             Render("Pierced");
 
             // Both the shield and the attack cost a final-round turn.
-            app = new Table(r.Canvas) { Seed = 312 };
-            app.Options.Rounds = 4;
-            Render("", "Enter");
-            duel = app.Game;
+            StartTactics(4);
             while (duel.Round < duel.Setup.Deal - 1)
             {
                 Render("", duel.Bag[0].Cells.Length == 5 ? "2" : "1");
@@ -183,7 +194,7 @@ namespace Strategio
                 Render("", "Enter");
             }
             Render("Final", "X");
-            void BuildNext(int start)
+            void BuildNext(int start, bool previewOnly = false)
             {
                 var m = app.Game;
                 int turn = m.Turn;
@@ -194,6 +205,15 @@ namespace Strategio
                     if (!m.CanPlace(q)) continue;
                     var pivot = q + m.Footprint.Pivot;
                     Render("", "", X(pivot.x), Y(pivot.y), true);
+                    if (m.Turn != turn) throw new InvalidOperationException("Build committed before confirmation.");
+                    if (previewOnly)
+                    {
+                        Render("Preview", "", 1384, 755);
+                        Render("", "Escape");
+                        if (m.Turn != turn) throw new InvalidOperationException("Cancelling a build changed the turn.");
+                        return;
+                    }
+                    Render("", "Enter");
                 }
                 if (m.Turn == turn) throw new InvalidOperationException("Stalled during a build.");
             }

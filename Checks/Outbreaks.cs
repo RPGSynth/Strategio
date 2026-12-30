@@ -181,21 +181,21 @@ static partial class Tests
 
         double before = m.ProjectedGrowth;
         var anchor = Beside(m, target);
+        var predicted = m.Fork();
+        Check(predicted.Siege(target, anchor) && !m.SmallerNextDraw && m.ProjectedGrowth == before,
+            "A simulated siege leaves live growth projections unchanged");
         Check(m.Siege(target, anchor) && m.Filled == 6 && m.SmallerNextDraw, "Domino removal earns two smaller draws");
+        Check(SamePosition(m, predicted), "The first reduced draw matches the predicted outbreak");
         CheckDraw(m, true);
         double remaining = (m.Remaining - 2) * draws.MeanSize + draws.SiegeMeanSize;
         Check(Math.Abs(m.ProjectedGrowth - remaining) < 1e-9, "Exactly one reduced response remains");
         var branch = m.Fork();
         Check(branch.SmallerNextDraw && branch.ProjectedGrowth == m.ProjectedGrowth, "Fork inherits siege relief");
-        Check(m.Undo(m.Approver) && !m.SmallerNextDraw && m.ProjectedGrowth == before &&
-            m.Siege(target, anchor) && m.LastBlack.SequenceEqual(branch.LastBlack), "Undo and replay the initial response");
         Check(branch.Pass() && branch.SkipsNext(1) && !branch.SmallerNextDraw && m.SmallerNextDraw,
             "Only the fork consumes relief while the skip is pending");
         CheckDraw(branch, true);
-        Check(m.Pass() && !m.SmallerNextDraw && m.LastBlack.SequenceEqual(branch.LastBlack) &&
+        Check(m.Pass() && !m.SmallerNextDraw && SamePosition(m, branch) &&
             Math.Abs(m.ProjectedGrowth - (m.Remaining - 1) * draws.MeanSize) < 1e-9, "Relief expires after one following draw");
-        Check(m.Undo(m.Approver) && m.SmallerNextDraw && m.Pass() && m.LastBlack.SequenceEqual(branch.LastBlack),
-            "Undo and replay the follow-up response");
         Check(m.Pass() && m.LastSkipped.SequenceEqual(new[] { 1 }) && !m.SmallerNextDraw, "No third reduced draw");
         CheckDraw(m, false);
     }
@@ -209,14 +209,15 @@ static partial class Tests
         var attack = m.Fork();
         Pick(attack, 3);
         var first = Beside(attack, target);
+        var predicted = attack.Fork();
         Check(attack.Siege(target, first) && !attack.PieceId.Cast<int>().Contains(-1) && attack.TileCount(0) == 3 &&
             attack.LastGrowth == Plague.Growth.Seed && attack.LastBlack.Count is >= 1 and <= 3 &&
             attack.LastBlack.All(c => attack.PieceId[c.x, c.y] == -2) && !attack.Fortified(-2) &&
             attack.Map.Plagued == attack.LastBlack.Count, "After elimination the next slot receives an unshielded seed");
         var respawn = attack.LastBlack.ToArray();
-        Check(attack.Undo(attack.Approver) && attack.PieceId.Cast<int>().SequenceEqual(m.PieceId.Cast<int>()) &&
-            attack.LastBlack.SequenceEqual(m.LastBlack) && attack.Siege(target, first) && !attack.CanUndo &&
-            attack.LastBlack.SequenceEqual(respawn), "Undo restores the original black shape and replay repeats its reseed");
+        Check(predicted.PieceId.Cast<int>().SequenceEqual(m.PieceId.Cast<int>()) &&
+            predicted.LastBlack.SequenceEqual(m.LastBlack) && predicted.Siege(target, first) && SamePosition(predicted, attack),
+            "Independent attacks on the original black shape produce the same fresh seed");
         Pick(attack, 3);
         var next = respawn[0];
         Check(attack.Siege(next, Beside(attack, next)) && attack.LastSkipped.SequenceEqual(new[] { 1, 0 }) &&
@@ -236,8 +237,8 @@ static partial class Tests
             defense.PieceCells(-3).Count > 0 && defense.PieceCells(-4).Count > 0 &&
             defense.LastBlack.SequenceEqual(defense.PieceCells(-3).Concat(defense.PieceCells(-4))),
             "Both the skipped slot and the next playable turn start with growth");
-        Check(defense.Undo(defense.Approver) && !defense.Fortified(-1) && defense.PieceId.Cast<int>().SequenceEqual(original) &&
-            defense.Fortify(target, anchor), "Undo restores a black target and both growth steps");
+        Check(!m.Fortified(-1) && m.Turn == 1 && m.PieceId.Cast<int>().SequenceEqual(original),
+            "The shield and both growth steps stay local to the fork");
         Pick(defense, 3);
         var counter = Beside(defense, target);
         var durable = defense.Fork();
@@ -247,7 +248,8 @@ static partial class Tests
         Check(!defense.Fortify(target, counter) && defense.Siege(target, counter) && !defense.Fortified(-1) &&
             defense.PieceCells(-1).All(p => defense.PieceId[p.x, p.y] == -1) && !defense.SmallerNextDraw,
             "The black shield cannot stack and an ordinary siege breaks only the shield");
-        Check(defense.Undo(defense.Approver) && defense.Fortified(-1), "Undo restores a broken black shield");
+        Check(direct.Fortified(-1) && direct.PieceCells(-1).All(p => direct.PieceId[p.x, p.y] == -1),
+            "The independent piercing branch retains the shield and original black target");
         Check(direct.Siege(target, counter, pierce: true) && !direct.Fortified(-1) && !direct.PieceId.Cast<int>().Contains(-1) &&
             direct.SkipCount(0) == 1 && !direct.SmallerNextDraw, "Piercing a black piece costs two skips and gives no growth discount");
 
@@ -257,7 +259,7 @@ static partial class Tests
             m.PieceCells(-2).All(p => m.PieceId[p.x, p.y] == -2) && !m.PieceId.Cast<int>().Contains(-1),
             "Remove just the targeted black shape without a siege growth discount");
         Pick(m, 1);
-        var prior = m.PieceId.Cast<int>().ToArray();
+        var prior = m.Fork();
         var guard = Beside(m, other);
         Check(m.Fortify(other, guard) && m.Fortified(-2) && m.LastSkipped.SequenceEqual(new[] { 0, 1 }) &&
             m.Turn == 6 && m.LastActionTurn == 4 && m.LastPlaced == 0 && !m.SkipsNext(0) && !m.SkipsNext(1) &&
@@ -266,9 +268,9 @@ static partial class Tests
         Check(Enumerable.Range(5, 3).All(t => m.SizeOf(-t) is >= 1 and <= 3) &&
             m.LastBlack.SequenceEqual(Enumerable.Range(5, 3).SelectMany(t => m.PieceCells(-t))),
             "One capped outbreak per slot, including both skipped seats");
-        Check(m.Undo(m.Approver) && m.Turn == 3 && !m.SkipsNext(0) && m.SkipsNext(1) &&
-            !m.Fortified(-2) && m.PieceId.Cast<int>().SequenceEqual(prior),
-            "Undo restores the previous pending action and clears all three outbreaks");
+        Check(prior.Turn == 3 && !prior.SkipsNext(0) && prior.SkipsNext(1) && !prior.Fortified(-2) &&
+            prior.Fortify(other, guard) && SamePosition(m, prior),
+            "Independent fortification consumes the same pending skips and produces the same three outbreaks");
 
         var guards = new Match(new Rules { Width = 20, Height = 20, Players = 2, Rounds = 4 }, 9);
         foreach (int cost in new[] { 1, 1, 3, 3, 3 })
@@ -363,12 +365,12 @@ static partial class Tests
         var seedCells = game.LastBlack.ToArray();
         Check(game.Turn == 0 && game.LastGrowth == Plague.Growth.Seed && seedCells.Length > 0 &&
             seedCells.All(c => game.PieceId[c.x, c.y] == -1), "The first player sees outbreak one");
-        Check(game.Pass() && game.LastGrowth == Plague.Growth.Spread, "Passing advances to the next outbreak");
-        var second = game.LastBlack.ToArray();
-        Check(game.Undo(game.Approver) && game.Map.Plagued == seedCells.Length && game.LastBlack.SequenceEqual(seedCells),
-            "Undo keeps the original actor's visible seed");
-        Check(game.Pass() && game.LastBlack.SequenceEqual(second) && !game.CanUndo && !game.Undo(game.Approver),
-            "A replay cannot reroll the next outbreak or ask for another undo");
+        var passed = game.Fork();
+        Check(passed.Pass() && passed.LastGrowth == Plague.Growth.Spread, "Passing advances to the next outbreak");
+        var second = passed.LastBlack.ToArray();
+        Check(game.Turn == 0 && game.Map.Plagued == seedCells.Length && game.LastBlack.SequenceEqual(seedCells),
+            "Simulating a pass preserves the opening seed");
+        Check(game.Pass() && SamePosition(game, passed), "The committed pass produces the same outbreak");
         var target = seedCells[0];
         Pick(game, 1);
         Check(!game.Siege(target, target) && !game.Fortify(target, target) && !game.Place(target) && game.Turn == 1 &&
@@ -376,10 +378,10 @@ static partial class Tests
         Check(game.Scout() && game.Map.Plagued > seedCells.Length + second.Length, "Scouting advances to the next outbreak");
         int scouted = game.Map.Plagued;
         game.EndScout();
-        Check(game.Map.Plagued == scouted && !game.CanUndo, "Closing scout does not spread");
+        Check(game.Map.Plagued == scouted && game.Turn == 2 && game.CanAct, "Closing scout does not spread");
 
-        // A siege can open the sole square under a Plague draw. Undo must
-        // clear that response before restoring the victim and its piece id.
+        // A siege can open the sole square under a Plague draw. In that case
+        // the new black ID must replace the victim's ID only in that branch.
         bool reclaimed = false;
         for (int seed = 0; seed < 1000 && !reclaimed; seed++)
         {
@@ -389,11 +391,11 @@ static partial class Tests
             if (!m.Place(victim)) continue;
             Pick(m, 1);
             var anchor = new Cell(3, 4);
-            var before = m.Board.Cast<int>().ToArray();
-            if (!m.Siege(victim, anchor) || m.Board[3, 3] != black) continue;
-            Check(m.Undo(m.Approver) && m.PieceId[3, 3] == 1 && before.SequenceEqual(m.Board.Cast<int>()),
-                "Undo a siege immediately occupied by the Plague");
-            Check(m.Siege(victim, anchor) && m.Board[3, 3] == black, "Replay the same siege and growth");
+            var branch = m.Fork();
+            if (!branch.Siege(victim, anchor) || branch.Board[3, 3] != black) continue;
+            Check(m.Board[3, 3] == 0 && m.PieceId[3, 3] == 1 && branch.PieceId[3, 3] < 0,
+                "The Plague takes the victim's square only in the attacking branch");
+            Check(m.Siege(victim, anchor) && SamePosition(m, branch), "The live siege produces the same black piece ID");
             reclaimed = true;
         }
         Check(reclaimed, "Exercised siege overlap");

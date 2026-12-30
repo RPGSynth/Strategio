@@ -8,7 +8,7 @@ static partial class Tests
     {
         // With thirty rounds on this board every legal placement is a
         // singleton. Reproduce the position through actual moves so shields,
-        // skips, attacks and undo all exercise the same scoring code.
+        // skips and attacks all exercise the same scoring code.
         var rows = new[]
         {
             ".AAA.BBBB.",
@@ -30,10 +30,11 @@ static partial class Tests
         int id = match.PieceId[4, 2];
         foreach (bool shield in new[] { false, true })
         {
-            var m = match.Fork();
-            Check(m.Seat == 0 && (shield ? m.Fortify(divider, new Cell(3, 2)) : m.Pass()), "Prepare divider");
-            Check(m.Map.Scores.SequenceEqual(new[] { 21 * Unit, 12 * Unit }) && m.Map.Owner[2, 2] == 0 &&
-                m.Map.Owner[6, 2] == -1, "Only the left pocket is sealed");
+            var open = match.Fork();
+            Check(open.Seat == 0 && (shield ? open.Fortify(divider, new Cell(3, 2)) : open.Pass()), "Prepare divider");
+            Check(open.Map.Scores.SequenceEqual(new[] { 21 * Unit, 12 * Unit }) && open.Map.Owner[2, 2] == 0 &&
+                open.Map.Owner[6, 2] == -1, "Only the left pocket is sealed");
+            var m = open.Fork();
             Check(m.Seat == 1 && m.Place(new Cell(9, 2)), "Close the right pocket");
             Check(m.Map.Scores.SequenceEqual(new[] { 21 * Unit, 29 * Unit }) && m.Fortified(id) == shield,
                 "Closing the second pocket preserves the first with or without a shield");
@@ -52,10 +53,11 @@ static partial class Tests
             Check(broken.Seat == 1 && broken.Siege(new Cell(4, 1), new Cell(4, 0)) &&
                 broken.Map.Owner[2, 2] == 1 && broken.Map.Owner[4, 1] == 1 && broken.Map.Owner[6, 2] == 1 &&
                 broken.Fortified(id) == shield, "A breach joins the pockets even if a different divider tile is shielded");
-            Check(broken.Undo(broken.Approver) && broken.Map.Scores.SequenceEqual(m.Map.Scores) &&
-                broken.Map.Owner[2, 2] == 0 && broken.Fortified(id) == shield, "Undo repairs the divider");
-            Check(m.Undo(m.Approver) && m.Map.Scores.SequenceEqual(new[] { 21 * Unit, 12 * Unit }) &&
-                m.Fortified(id) == shield, "Undo reopens only the newly closed pocket");
+            Check(m.Map.Owner[2, 2] == 0 && m.Board[4, 1] == 0 && m.Fortified(id) == shield &&
+                open.Map.Owner[6, 2] == -1 && open.Board[9, 2] == -1 && open.Fortified(id) == shield,
+                "A breach in a fork leaves both previous positions intact");
+            Check(m.Siege(new Cell(4, 1), new Cell(4, 0)) && SamePosition(m, broken),
+                "Committing the breach reproduces both territory scores");
         }
 
         static Territory Pockets(params string[] board) => new Territory(ScoringBoard(board), 2);

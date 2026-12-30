@@ -74,7 +74,7 @@ namespace Strategio
         public readonly int OpeningSeat;
         public static int DrawOpeningSeat(int seed, int players) => new Random(seed ^ 0x3513D72).Next(players);
         // All seats open once per cycle. Draw without replacement, then play
-        // clockwise from the drawn opener. Undo never rerolls the order.
+        // clockwise from the drawn opener.
         readonly int[] openers;
         static int[] DrawOrder(Rules rules, int seed, int first)
         {
@@ -114,7 +114,7 @@ namespace Strategio
             get
             {
                 int t = Turn;
-                while (t > 0 && history[t - 1].Kind == Action.Skip) t--;
+                while (t > 0 && history[t - 1].Skipped) t--;
                 return t;
             }
         }
@@ -141,8 +141,8 @@ namespace Strategio
                 return cells;
             }
         }
-        // Derive the remaining response from history so undo and search
-        // branches cannot extend or lose it. Consecutive sieges never stack.
+        // Search branches inherit the remaining response from history.
+        // Consecutive sieges never stack.
         public bool SmallerNextDraw => plague != null && plague.SiegeRelief && Remaining > 1 && Map.Plagued > 0 &&
             Turn > 0 && history[Turn - 1].ClearedGroup;
         internal double ProjectedGrowth => plague == null || Remaining <= 1 || Map.Plagued == 0 ? 0 :
@@ -213,19 +213,12 @@ namespace Strategio
             id < 0 ? history[-id - 2].Black : history[id - 1].Squares;
         public IReadOnlyList<Cell> PieceCells(int id) => SquaresOf(id);
         public int SizeOf(int id) => SquaresOf(id).Length;
-        public bool CanUndo => Turn > 0 && CanAct && LastActionTurn > lastUndone &&
-            history[LastActionTurn - 1].Kind != Action.Scout;
-        public int Approver => LastActor == Seat ? (Seat + 1) % Setup.Players : Seat;
 
-        enum Action { Place, Siege, BreakShield, Fortify, Scout, Pass, Skip }
         sealed class Move
         {
-            public Action Kind;
-            public int Index, Actor, Owner, Id, PreviousSkips;
-            public bool Pierced;
-            public bool ClearedGroup => Kind == Action.Siege && Owner >= 0 && Victim.Length >= 2;
-            public Shape Original, Oriented;
-            public Cell[] Squares, Victim;
+            public int Actor;
+            public bool Skipped, ClearedGroup;
+            public Cell[] Squares;
             public Cell[] Black = Array.Empty<Cell>();
             public Plague.Growth Growth;
         }
@@ -238,7 +231,6 @@ namespace Strategio
         readonly HashSet<int> shields;
         readonly Plague plague;
         int unspent;
-        int lastUndone;
 
         public Match(Rules rules, int seed, int openingSeat = 0)
         {
@@ -295,7 +287,6 @@ namespace Strategio
             SingleFallback = source.SingleFallback;
             plague = source.plague?.Fork(simulatedPlagueSeed);
             unspent = source.unspent;
-            lastUndone = source.lastUndone;
             Scouting = source.Scouting;
             Filled = source.Filled;
         }
@@ -402,18 +393,14 @@ namespace Strategio
         }
         void Advance(Move move, ref int black)
         {
-            int seat = Seat;
-            move.Actor = seat;
-            move.PreviousSkips = pendingSkip[seat];
-            if (move.Kind == Action.Skip) pendingSkip[seat]--;
-            else if (move.Kind == Action.Siege || move.Kind == Action.BreakShield || move.Kind == Action.Fortify)
-                pendingSkip[seat] = move.Pierced ? 2 : 1;
+            move.Actor = Seat;
+            if (move.Skipped) pendingSkip[move.Actor]--;
             history.Add(move);
             BeginTurn(move, ref black);
         }
 
-        // Attach each start-of-turn draw to the event that caused it. Undo
-        // removes only those draws, preserving the visible pre-action board.
+        // Attach each start-of-turn draw to the event that caused it so the
+        // black piece ID stays tied to its slot, including skipped turns.
         void BeginTurn(Move move, ref int black)
         {
             if (plague == null || Finished) return;
@@ -425,32 +412,30 @@ namespace Strategio
             black += move.Black.Length;
         }
 
-        void Spend(Move move)
+        // Called only after validation. A missing anchor spends the selected
+        // shape without placing it, as in fortification, scouting or passing.
+        bool Commit(Cell? anchor = null, int skipCost = 0, bool clearedGroup = false, int removedBlack = 0)
         {
             int actor = Seat;
-            move.Index = Selected;
-            move.Original = Bag[Selected];
-            move.Oriented = Hand;
+            var move = new Move { ClearedGroup = clearedGroup };
+            if (anchor.HasValue)
+            {
+                var origin = anchor.Value;
+                move.Squares = Footprint.Cells.Select(c => c + origin).ToArray();
+                Write(move.Squares, actor, Turn + 1);
+            }
+            if (plague != null) unspent -= Bag[Selected].Cells.Length;
             trays[actor].RemoveAt(Selected);
-            if (plague != null) unspent -= move.Original.Cells.Length;
-            int black = Map.Plagued;
-            if (move.Kind == Action.Siege && move.Owner == Plague.Black)
-                black -= move.Victim.Length;
+            pendingSkip[actor] = skipCost;
+            int black = Map.Plagued - removedBlack;
             Advance(move, ref black);
             while (!Finished && SkipsNext(Seat))
-                Advance(new Move { Kind = Action.Skip }, ref black);
+                Advance(new Move { Skipped = true }, ref black);
             Refresh();
-        }
-
-        bool Build(Cell anchor, Move move)
-        {
-            move.Squares = Footprint.Cells.Select(c => c + anchor).ToArray();
-            Write(move.Squares, Seat, Turn + 1);
-            Spend(move);
             return true;
         }
 
-        public bool Place(Cell anchor) => CanPlace(anchor) && Build(anchor, new Move { Kind = Action.Place });
+        public bool Place(Cell anchor) => CanPlace(anchor) && Commit(anchor);
 
         public string TargetError(Cell target, bool fortify, bool pierce = false)
         {
@@ -490,15 +475,12 @@ namespace Strategio
             if (TacticError(anchor, target, false, pierce) != null) return false;
             int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
             // Stripping a shield never counts as a player losing a piece.
-            if (shields.Remove(id) && !pierce)
-                return Build(anchor, new Move { Kind = Action.BreakShield, Id = id, Owner = owner });
-            var move = new Move
-            {
-                Kind = Action.Siege, Owner = owner, Id = id, Pierced = pierce,
-                Victim = SquaresOf(id)
-            };
-            Write(move.Victim, owner, id, true);
-            return Build(anchor, move);
+            if (shields.Remove(id) && !pierce) return Commit(anchor, skipCost: 1);
+            var victim = SquaresOf(id);
+            Write(victim, owner, id, erase: true);
+            return Commit(anchor, skipCost: pierce ? 2 : 1,
+                clearedGroup: owner >= 0 && victim.Length >= 2,
+                removedBlack: owner == Plague.Black ? victim.Length : 0);
         }
 
         public bool Fortify(Cell target, Cell anchor)
@@ -508,16 +490,14 @@ namespace Strategio
             // Placement establishes contact. The paid shape leaves the tray
             // without becoming a wall or adding territory.
             shields.Add(id);
-            Spend(new Move { Kind = Action.Fortify, Id = id });
-            return true;
+            return Commit(skipCost: 1);
         }
 
         public bool Scout()
         {
             if (!CanScout) return false;
             Scouting = true;
-            Spend(new Move { Kind = Action.Scout });
-            return true;
+            return Commit();
         }
         public void EndScout()
         {
@@ -525,42 +505,6 @@ namespace Strategio
             Scouting = false;
             Refresh();
         }
-        public bool Pass()
-        {
-            if (!CanPass) return false;
-            Spend(new Move { Kind = Action.Pass });
-            return true;
-        }
-
-        // Pass-and-play consent. Never permit replaying a revealed scout or
-        // rewinding multiple multiplayer moves on a single approval.
-        public bool Undo(int approvalSeat = -1)
-        {
-            if (!CanUndo || approvalSeat != Approver) return false;
-            // Roll back the action and all the skipped slots it advanced over.
-            // Remove outbreaks before restoring the victim, since the freed
-            // squares may already have been occupied by a new black shape.
-            Move move;
-            do
-            {
-                move = history[Turn - 1];
-                history.RemoveAt(Turn - 1);
-                Write(move.Black, Plague.Black, 0, true);
-                pendingSkip[move.Actor] = move.PreviousSkips;
-            } while (move.Kind == Action.Skip);
-            if (plague != null) unspent += move.Original.Cells.Length;
-            if (move.Squares != null) Write(move.Squares, move.Actor, 0, true);
-            if (move.Kind == Action.Fortify) shields.Remove(move.Id);
-            if (move.Kind == Action.BreakShield || move.Pierced) shields.Add(move.Id);
-            if (move.Kind == Action.Siege) Write(move.Victim, move.Owner, move.Id);
-            trays[move.Actor].Insert(move.Index, move.Original);
-            Refresh();
-            Select(move.Index);
-            Hand = move.Oriented;
-            // The replacement action can advance over different skips. Lock
-            // its original slot, regardless of where that replay will end.
-            lastUndone = Turn + 1;
-            return true;
-        }
+        public bool Pass() => CanPass && Commit();
     }
 }

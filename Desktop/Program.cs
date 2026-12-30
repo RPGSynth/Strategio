@@ -86,10 +86,18 @@ namespace Strategio
                 if (e.Button == MouseButtons.Middle) input.Middle = false;
             };
             MouseWheel += (_, e) => { input.Wheel += Math.Sign(e.Delta); input.X = e.X; input.Y = e.Y; };
-            Deactivate += (_, _) => { input.Held = input.Middle = false; input.Clear(); };
+            // Holding Enter after confirming a move must not approve a later preview.
+            bool enterHeld = false;
+            KeyUp += (_, e) => { if (e.KeyCode == Keys.Enter) enterHeld = false; };
+            Deactivate += (_, _) => { enterHeld = input.Held = input.Middle = false; input.Clear(); };
             KeyPress += (_, e) => { if (!char.IsControl(e.KeyChar)) input.Text += e.KeyChar; e.Handled = true; };
             KeyDown += (_, e) =>
             {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    if (enterHeld) return;
+                    enterHeld = true;
+                }
                 input.Key = e.KeyCode switch
                 {
                     Keys.Enter => "Enter",
@@ -98,7 +106,7 @@ namespace Strategio
                     Keys.Tab => "Tab",
                     Keys.PageDown => "PageDown",
                     Keys.PageUp => "PageUp",
-                    Keys.Z when e.Control => "Undo",
+                    Keys.Z when e.Control => "",
                     Keys.Oemplus or Keys.Add => "Plus",
                     Keys.OemMinus or Keys.Subtract => "Minus",
                     Keys.D1 or Keys.D2 or Keys.D3 or Keys.D4 or Keys.D5 or Keys.D6 or Keys.D7 or Keys.D8 or Keys.D9

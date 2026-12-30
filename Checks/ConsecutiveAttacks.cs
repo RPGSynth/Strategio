@@ -49,15 +49,14 @@ static partial class Tests
         Pick(m, 5);
         Check(m.Siege(new Cell(5, 8), new Cell(5, 9)) && m.Turn == 11, "B hits the singleton");
         Pick(m, 5);
-        Check(m.Seat == 2 && m.SkipCount(0) == 2 && m.Siege(target, anchor) && m.TileCount(0) == 5 &&
-            m.LastActionTurn == 12 && m.Turn == 15 && m.LastSkipped.SequenceEqual(new[] { 1, 2, 0 }) &&
-            m.SkipCount(0) == 1, "C removes A's five-tile piece and all three skip costs advance");
-        Check(m.Seat == m.LastActor && m.Approver != m.Seat && !m.Undo(m.LastActor),
-            "Automatic skips cannot grant self-approval");
-        Check(m.Undo(m.Approver) && m.Turn == 11 && m.PieceId[5, 3] == 10 && m.PieceId[5, 8] == 0 &&
+        var branch = m.Fork();
+        Check(branch.Seat == 2 && branch.Siege(target, anchor) && branch.TileCount(0) == 5 &&
+            branch.LastActionTurn == 12 && branch.Turn == 15 && branch.LastSkipped.SequenceEqual(new[] { 1, 2, 0 }) &&
+            branch.SkipCount(0) == 1, "C removes A's five-tile piece and all three skip costs advance");
+        Check(m.Turn == 11 && m.PieceId[5, 3] == 10 && m.PieceId[5, 8] == 0 &&
             m.TileCount(0) == 10 && m.SkipCount(0) == 2 && m.SkipCount(1) == 1 && m.SkipCount(2) == 0,
-            "Undo restores only C's victim and all pending skips, leaving B's hit intact");
-        Check(m.Siege(target, anchor) && m.Turn == 15 && !m.CanUndo,
-            "The same immediate follow-up remains legal after undo");
+            "The fork leaves B's hit, C's target and all pending skips intact");
+        Check(m.Siege(target, anchor) && SamePosition(m, branch) && m.Seat == m.LastActor,
+            "Committing the follow-up advances through the same skips back to C");
     }
 }

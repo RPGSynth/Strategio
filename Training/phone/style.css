@@ -95,6 +95,11 @@ small,.muted,label {color:var(--muted); font-size:13px;font-weight:450}
 .actions{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:6px 0 12px}
 .actions button{font-size:14px;padding:0 6px;gap:5px}
 .actions svg{width:16px}
+#shieldChoice{display:grid;grid-template-columns:repeat(2,1fr);gap:7px;margin-bottom:8px}
+#shieldChoice button{font-size:14px;padding:0 6px}
+#shieldChoice [aria-pressed=true]{background:#274461;border-color:var(--gold);color:var(--gold)}
+#cancel,#decline{flex-shrink:0;align-self:stretch}
+#commit,#approve{padding-inline:6px}
 .go{background:#0b1928;border-radius:14px;box-shadow:0 3px 10px #0b1928}
 .policyBar{margin-top:11px}
 #last{font-size:13px}
@@ -108,6 +113,7 @@ dialog::backdrop{background:#020a18c9;backdrop-filter:blur(4px)}
 #modalBody p+p {margin-top:12px}
 #modalBody button{width:100%;margin:8px 0;padding:12px 14px;display:block;text-align:left}
 #modalBody button small{display:block;font-size:13px;margin-top:4px}
+#spentShape{width:64px;height:64px;flex-shrink:0;padding:5px;border:1px solid var(--gold);border-radius:12px;background:#274461}
 body.busy button,body.busy canvas{pointer-events:none}
 body.busy .gold{opacity:.6}
 @media(min-width:761px){

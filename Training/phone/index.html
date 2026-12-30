@@ -101,9 +101,13 @@
           <button id="flip" data-icon="flip">Flip</button>
           <button id="tactics" data-icon="sword">Tactics</button>
         </div>
+        <div id="shieldChoice" role="group" aria-label="Choose how to attack the shield" hidden>
+          <button id="breakShield">Break · skip 1</button>
+          <button id="pierceShield">Pierce · skip 2</button>
+        </div>
         <div class="row go">
-          <button id="cancel" class="icon" data-icon="cross" aria-label="Cancel tactic" hidden></button>
-          <button id="commit" class="gold" disabled>Place piece</button>
+          <button id="cancel" hidden>Cancel</button>
+          <button id="commit" class="gold" aria-describedby="feedback" disabled>Confirm build</button>
         </div>
       </div>
       <div id="outcome" hidden>
@@ -120,9 +124,12 @@
 </section>
 <div id="toast" role="status" hidden></div>
 </main>
-<dialog id="modal">
+<dialog id="modal" aria-labelledby="modalTitle">
   <div class="row apart"><h2 id="modalTitle"></h2><button class="icon" aria-label="Close" id="close" data-icon="cross"></button></div>
   <div id="modalBody"></div>
-  <button class="gold" id="approve">Continue</button>
+  <div class="row">
+    <button id="decline" hidden>Cancel</button>
+    <button class="gold" id="approve">Continue</button>
+  </div>
 </dialog>
 </body></html>

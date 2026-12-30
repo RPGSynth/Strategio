@@ -18,11 +18,17 @@ Run **Strategio.exe** from the Windows build, or open **Assets/Scenes/Strategio.
 
 Each player has a separate tray with the **same starting shapes**. The first player is drawn at the start. Turns proceed in roster order, wrapping to the top. Each round a different player opens, drawn from those who have yet to open in this cycle. When everyone has opened once, the draw resets. The **Next** label announces the handover, including back-to-back turns at round boundaries. On a rematch, the starting seat advances by one.
 
-Each action spends the selected shape. A siege or fortification also costs your next turn. Pick from your tray, rotate or flip, then click to build. The white outline marks a legal fit. Crosses mark a blocked move.
+Pick a shape from your tray, rotate or flip it, then click a square to **preview**. The white outline marks a legal fit. Crosses mark a blocked move. Click another square to reposition the preview. For a siege or fortification, choose the target first and preview your shape beside it.
+
+Review the placement, target and skip cost, then click **Confirm** or press **Enter**. Choose **Cancel** or press **Esc** to return to the tray with the same shape, orientation and target. Previewing never spends a turn or reveals a new Plague draw. **Confirmed moves are final.**
+
+Each action spends the selected shape. A siege or fortification also costs your next turn. Piercing a shield costs two future turns.
 
 The deal limits the total number of tiles to the board area. If no shape from your remaining tray fits anywhere, even after rotation and reflection, you can build one square with a shape. This keeps every seat in play even at 4 × 4 with 16 players in classic mode. **Each player must build on their final scheduled turn unless they already owe a skip.** This also applies to a one-round match. The game ends as soon as the last scheduled turn is resolved.
 
-![Strategio match with the scores, playing grid and piece tray](Docs/Match.png)
+![Strategio match with the playing grid, tile counts and piece tray](Docs/Match.png)
+
+![A build preview showing the chosen squares, shape and confirmation controls](Docs/Preview.png)
 
 ## The Plague
 
@@ -52,11 +58,10 @@ For both siege and fortification, the selected shape must fit on empty squares a
 
 - **Siege** removes an unshielded rival or black shape of equal or smaller size. Your attacking shape stays on the board. Skip your next turn. Rivals can attack your other pieces immediately, even before you get another turn or while you owe skips. A shield protects only the piece you reinforced.
 - **Fortify** sacrifices the selected shape beside one of your pieces or a black piece. The sacrificed shape disappears. Skip your next turn. Only the chosen piece gains a shield. It lasts until removed, and shields cannot stack.
-- **Attack a shield** with an equal or larger shape. Keep your attacking piece in either case. **Break** removes just the shield and costs one future turn. The target survives and is immediately vulnerable to another attack. **Remove piece** (called **Pierce shield** on the phone) removes both shield and target and costs two future turns. You must have both turns left to choose it.
+- **Attack a shield** with an equal or larger shape. Select **Break shield** or **Pierce shield** before confirming. You keep your attacking piece in either case. **Break** removes just the shield and costs one future turn. The target survives and is immediately vulnerable to another attack. **Pierce shield** removes both shield and target and costs two future turns. You must have both turns left to choose it.
 - A siege, shield break or fortification in the penultimate round costs your final turn. A piercing attack needs two later rounds. In the final round you can only build, even against the Plague. Existing skips resolve automatically.
 - **Scout** spends a shape to see the territory map and scores. Other players can look away while the scout reviews the map. End scouting to hide it and hand over the board. During normal play the roster shows tile counts.
 - **Pass** discards your selected shape. Pass and Scout are unavailable in the final round.
-- **Request undo** asks a different player to approve the correction on the shared device. The incoming player approves unless the same player moves again, in which case approval passes to the next seat in the roster. It restores the position just before the last action, including its opening Plague draw, and reverses any automatic skips and later growth. The replacement move is final, even if you pick a different action. Scouting and finished results are final. Approval uses the honour system.
 
 ![Choosing whether to break a shield or destroy the protected piece](Docs/Siege.png)
 
@@ -77,11 +82,13 @@ Fractions count exactly for ranking, with up to two decimals shown on screen. Wh
 | Pick a shape | Click a tray slot or press 1–9 |
 | Browse the tray | Page Up / Page Down or scroll over it |
 | Rotate and mirror | Q / E and F |
-| Place | Left-click |
+| Preview or reposition | Left-click a square |
+| Confirm preview | Enter or Confirm |
+| Cancel preview | Esc or Cancel |
 | Siege | Right-click a rival or black piece, then place beside it. X also selects Siege |
 | Fortify | G, choose your own or a black piece, then place beside it |
 | Pass | P, then confirm |
-| Request undo | U or Ctrl+Z |
+| Choose a shield attack | 1 to break or 2 to pierce, then confirm |
 | Scout or close map | T or F8 |
 | Identify a player's pieces | Hover over their score, or use N or # for numbers when zoomed in |
 | Zoom, pan and fit | Wheel, middle-drag or arrow keys, R |
@@ -108,7 +115,7 @@ To create the self-contained Windows x64 build, run the following command.
 .\Desktop\Publish.ps1
 ```
 
-The player and notices are under **Builds/Strategio**. To verify rendering without starting a game, run the player with `--preview` followed by an output folder. This generates screenshots with a fixed seed and exercises window resizing. The checks project plays through 180 configurations across both modes, 200 minimum-board Plague games, 40 attempts at the original forced draw, 101 crowded games, and focused scoring, siege, shield, undo and input checks.
+The player and notices are under **Builds/Strategio**. To verify rendering without starting a game, run the player with `--preview` followed by an output folder. This generates screenshots with a fixed seed and exercises window resizing. The checks project plays through 180 configurations across both modes, 200 minimum-board Plague games, 40 attempts at the original forced draw, 101 crowded games, and focused scoring, siege, shield, preview and input checks.
 
 To simulate the Plague, run `dotnet run -c Release --project Checks -- --plague --holdout`. Add `--longest` for maximum custom lengths. One bot always builds. The other passes on 10% of eligible turns. Both pick a random starting square and scan for a legal placement. These tests isolate the cost of lost placements. To include real tactical play, use the [AI self-play measurement](Training/README.md#checkpoints-and-benchmarks).
 

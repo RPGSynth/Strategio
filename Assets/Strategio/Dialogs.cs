@@ -92,8 +92,8 @@ namespace Strategio
                         {
                             Row(0, "Take turns", "You each start with the same shapes. The opening player rotates.",
                                 "In the final round, build unless you owe a skip.");
-                            Row(1, "Build your position", "Pick a shape and click an empty spot. Rotate with Q or E and flip",
-                                "with F. If no shape fits anywhere, you can still place one square.");
+                            Row(1, "Preview your move", "Rotate with Q or E and flip with F. Click a square to preview.",
+                                "Click again to reposition. Confirm with Enter or cancel with Esc.");
                             Row(2, "Score each pocket separately", "An intact wall blocks all horizontal and vertical paths to the edge.",
                                 "Each wall tile votes once per pocket. Tied leaders split empty cells.");
                             Row(3, "Win with the most votes", "Only the outer wall votes. A detached ring can win the space",
@@ -115,8 +115,8 @@ namespace Strategio
                                 "your next turn. Each piece can hold one shield until it is broken.");
                             Row(4, "Final round", "Only building is allowed. Any skips you owe still apply.",
                                 "Until then, T spends a shape to scout. P discards a shape to pass.");
-                            Row(5, "Undo   /   U", "A different player must approve undoing the last move.",
-                                "A replay, a scouting turn and a finished match cannot be undone.");
+                            Row(5, "Confirm or cancel", "Review the target and turn cost before you confirm. Esc cancels",
+                                "the preview for free. Once you confirm, the move is final.");
                         }
                         if (Button(398, 763, 182, 54, "Basics", false, null, tactics || outbreak)) Open(Dialog.Help);
                         if (Button(593, 763, 182, 54, "Tactics", false, null, !tactics)) Open(Dialog.Tactics);
@@ -124,54 +124,33 @@ namespace Strategio
                         if (Button(1012, 763, 190, 54, "Got it", true) || escape || input.Key == "Enter" || input.Key == "F1") Open(returnTo);
                         break;
                     }
-                case Dialog.ShieldAttack:
-                    {
-                        if (!ShieldAttack) { ClearTactic(); Open(Dialog.None); break; }
-                        Sheet(768, 500, "Attack a shielded piece");
-                        c.Text("Your attacking shape stays on the board.", 800, 359, 21, Ivory, Sans, .5f);
-                        c.Line(new Point(800, 395), new Point(800, 557), 1.2f, Edge);
-                        c.Text("The piece survives", 625, 414, 21, Ivory, Bold, .5f);
-                        c.Text("Skip your next turn", 625, 451, 19, Gold, Sans, .5f);
-                        c.Text("The piece is removed", 975, 414, 21, Ivory, Bold, .5f);
-                        bool pierce = Game.CanPierce && Game.TacticError(pendingAnchor, marked.Value, false, true) == null;
-                        c.Text(pierce ? "Skip your next two turns" : "Requires two future turns", 975, 451, 19, pierce ? Gold : Muted, Sans, .5f);
-                        bool strip = Button(481, 490, 288, 60, "Break shield", true, "shield");
-                        bool kill = Button(831, 490, 288, 60, "Remove piece", false, "sword", pierce);
-                        if (Button(672, 593, 256, 54, "Cancel") || escape) Open(Dialog.None);
-                        else if (strip || kill)
-                        {
-                            Open(Dialog.None);
-                            CommitPlacement(pendingAnchor, kill);
-                        }
-                        break;
-                    }
-                case Dialog.Consent:
-                    {
-                        Sheet(730, 400, "Approve undo?");
-                        string Player(int seat) => "player " + (seat + 1) + " (" + names[seat] + ")";
-                        c.Text("Pass the device to " + Player(Game.Approver) + ".", 800, 423, 23, Gold, Bold, .5f);
-                        c.Text("Undo the last move by " + Player(Game.LastActor) + "?", 800, 467, 21, Ivory, Sans, .5f);
-                        c.Text("Approve to correct a mistake. The replay is final.", 800, 506, 18, Muted, Sans, .5f);
-                        if (Button(524, 544, 260, 59, "Decline") || escape) Open(Dialog.None);
-                        if (Button(805, 544, 267, 59, "Approve", true)) Undo(true);
-                        break;
-                    }
+                case Dialog.Pass:
                 case Dialog.Scout:
                     {
-                        Sheet(685, 406, "Scout territory?");
-                        c.Text("Spend your selected shape and this turn to see", 800, 417, 21, Ivory, Sans, .5f);
-                        c.Text("the score and territory map. Scouting is final.", 800, 451, 21, Ivory, Sans, .5f);
+                        bool scout = dialog == Dialog.Scout;
+                        Sheet(685, 406, scout ? "Scout territory?" : "Pass this turn?");
+                        int tiles = Game.Hand.Cells.Length;
+                        c.Box(519, 388, 112, 112, 13, Field);
+                        c.Box(519, 388, 112, 112, 13, Edge, 1, 1.5f);
+                        DrawShape(Game.Hand, new Point(575, 444), Game.Seat, 95, 37);
+                        c.Text("Piece " + (Game.Selected + 1) + "   /   " + tiles + (tiles == 1 ? " tile" : " tiles"),
+                            659, 404, 22, Gold, Bold);
+                        c.Text("Spend this piece and your turn", 659, 447, 21, Ivory);
+                        c.Text(scout ? "to see the map and scores." : "without building.", 659, 478, 21, Ivory);
                         if (Button(519, 542, 263, 58, "Cancel") || escape) Open(Dialog.None);
-                        if (Button(802, 542, 276, 58, "Scout", true, "map") || input.Key == "Enter")
+                        else if (Button(802, 542, 276, 58, scout ? "Confirm scout" : "Confirm pass", true,
+                            scout ? "map" : "check") || input.Key == "Enter")
                         {
-                            if (Game.Scout())
+                            Open(Dialog.None);
+                            if (scout)
                             {
+                                if (!Game.Scout()) break;
                                 territory = true;
                                 placedAt = c.Time;
                                 ClearTactic();
                                 notice = "";
                             }
-                            Open(Dialog.None);
+                            else if (Game.Pass()) Next();
                         }
                         break;
                     }
@@ -187,17 +166,6 @@ namespace Strategio
                     c.Text("The current board will be cleared.", 800, 454, 21, Muted, Sans, .5f);
                     if (Button(556, 520, 230, 57, "Keep playing") || escape) Open(Dialog.None);
                     if (Button(807, 520, 235, 57, "Leave match", true)) { Game = null; Open(Dialog.None); }
-                    break;
-                case Dialog.Pass:
-                    Sheet(608, 356, "Pass this turn?");
-                    c.Text("Your selected shape will leave the tray.", 800, 449, 21, Muted, Sans, .5f);
-                    if (Button(547, 523, 239, 57, "Cancel") || escape) Open(Dialog.None);
-                    if (Button(805, 523, 245, 57, "Pass turn", true) || input.Key == "Enter")
-                    {
-                        Game.Pass();
-                        Open(Dialog.None);
-                        Next();
-                    }
                     break;
                 case Dialog.Results:
                     {

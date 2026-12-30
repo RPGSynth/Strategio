@@ -167,7 +167,6 @@ namespace Strategio
                 case "x": L(5, 5, 19, 19); L(19, 5, 5, 19); break;
                 case "fullscreen":
                     Path(3, 9, 3, 3, 9, 3); Path(15, 3, 21, 3, 21, 9); Path(21, 15, 21, 21, 15, 21); Path(9, 21, 3, 21, 3, 15); break;
-                case "undo": Path(8, 3, 2, 9, 8, 15); L(2, 9, 15, 9); Arc(15, 15, 6, -PI / 2, PI / 2); L(15, 21, 11, 21); break;
                 case "turn": Arc(12, 12, 9, -PI / 2, PI); Path(6, 18, 3, 12, 0, 18); break;
                 case "flip": Path(8, 5, 1, 19, 8, 19, 8, 5); Path(16, 5, 23, 19, 16, 19, 16, 5); L(12, 2, 12, 22); break;
                 case "shield": Path(12, 2, 21, 6, 20, 14, 17, 19, 12, 22, 7, 19, 4, 14, 3, 6, 12, 2); L(12, 7, 12, 16); break;

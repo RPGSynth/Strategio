@@ -12,7 +12,11 @@ namespace Strategio
         const string FinalHint = "Final round. Place a shape to end your turn.";
         bool territory, removing, fortifying, dragging, labels;
         Cell? marked;
-        Cell pendingAnchor;
+        // A preview is purely visual. Keep the match and its next draw untouched
+        // until the player explicitly commits the selected action.
+        Cell? pendingAnchor;
+        bool? pendingPierce;
+        bool Reviewing => pendingAnchor.HasValue;
         bool ShieldAttack => Game.CanUseTactics && removing && marked.HasValue && Game.Fortified(Game.PieceId[marked.Value.x, marked.Value.y]);
         readonly Dictionary<int, string> targetErrors = new Dictionary<int, string>();
         int page, zoom;
@@ -30,6 +34,8 @@ namespace Strategio
 
         void ClearTactic()
         {
+            pendingAnchor = null;
+            pendingPierce = null;
             removing = fortifying = false;
             marked = null;
         }
@@ -53,13 +59,30 @@ namespace Strategio
             else if (Game.LastActor == Game.Seat) Note(names[Game.Seat] + " starts the next round and plays again.");
             else if (Game.FinalRound) Note(FinalHint);
         }
-        void CommitPlacement(Cell anchor, bool pierce = false)
+        void CancelPreview()
         {
+            GuardTransition();
+            pendingAnchor = null;
+            pendingPierce = null;
+            notice = "";
+            used = true;
+        }
+
+        void CommitPlacement()
+        {
+            if (!Reviewing || (ShieldAttack && !pendingPierce.HasValue)) return;
+            var anchor = pendingAnchor.Value;
+            bool pierce = pendingPierce == true;
             bool shield = fortifying, attack = removing;
             bool breaking = ShieldAttack && !pierce;
             bool moved = shield ? Game.Fortify(marked.Value, anchor) :
                 attack ? Game.Siege(marked.Value, anchor, pierce) : Game.Place(anchor);
-            if (!moved) return;
+            if (!moved)
+            {
+                CancelPreview();
+                Note("Choose another placement.");
+                return;
+            }
             SoundAt(attack || shield ? 2 : 1);
             Next();
             interactive = false;
@@ -68,18 +91,6 @@ namespace Strategio
                     breaking ? "Shield broken. The piece stays on the board." : "Siege successful.");
         }
 
-        void Undo(bool approved = false)
-        {
-            if (!Game.CanUndo) return;
-            if (!approved) { Open(Dialog.Consent); return; }
-            if (Game.Undo(Game.Approver))
-            {
-                Open(Dialog.None);
-                Next();
-                placedAt = -10;
-                Note("Turn restored. Your replay is final.");
-            }
-        }
         void ToggleMap()
         {
             if (Game.Scouting) { Game.EndScout(); Next(); used = true; return; }
@@ -125,17 +136,17 @@ namespace Strategio
                 string key = input.Key;
                 if (key == "Escape")
                 {
-                    if (Game.Scouting) ToggleMap();
+                    if (Reviewing) CancelPreview();
+                    else if (Game.Scouting) ToggleMap();
                     else if (marked.HasValue) { marked = null; notice = ""; }
                     else if (territory || removing || fortifying) { territory = false; ClearTactic(); }
                     else Open(Dialog.Pause);
                 }
                 else if (key == "F1") Help();
-                else if (key == "U" || key == "Undo") Undo();
-                else if (key == "T" || key == "F8") ToggleMap();
+                else if (!Reviewing && (key == "T" || key == "F8")) ToggleMap();
                 else if (key == "R") ResetView();
                 else if (key == "N") labels = !labels;
-                else if (Game.CanAct)
+                else if (Game.CanAct && !Reviewing)
                 {
                     if (!Game.SingleFallback && (key == "Q" || key == "E")) { Game.Rotate(key == "E"); SelectPage(); }
                     if (!Game.SingleFallback && key == "F") { Game.Flip(); SelectPage(); }
@@ -352,13 +363,27 @@ namespace Strategio
                     hint = "Plague piece. Right-click to attack or press G to shield it.";
             }
             if (inspect >= 0) hint = names[inspect] + "   /   " + (Game.Reveal ? Game.Map.Points(inspect) + " points" : Game.TileCount(inspect) + " tiles") + "     ·     N to toggle player numbers";
-            if (active && inGrid)
+            void DrawPreview(Cell origin, bool valid, bool pinned)
+            {
+                foreach (var offset in Game.Footprint.Cells)
+                {
+                    var q = origin + offset;
+                    if (!Visible(q.x, q.y)) continue;
+                    var p = Center(q.x, q.y);
+                    c.Jewel(p, half, side, valid ? Colors[Game.Seat] : 0xf94651, 17, 0,
+                        fortifying && valid ? .26f : pinned ? .88f : .68f);
+                    c.Box(p.X - half.X, p.Y - half.X, 2 * half.X, 2 * half.X, step * .09f,
+                        valid ? fortifying ? Gold : Ivory : Rose, 1, pinned ? Math.Clamp(step * .08f, 1.5f, 3) : 2);
+                    if (!valid) Symbol(p, "x", step * .54f, Ivory);
+                }
+            }
+            if (active && inGrid && (!Reviewing || input.Click))
             {
                 Pointer = true;
                 var shape = Game.Footprint;
                 var pivot = shape.Pivot;
                 var anchor = new Cell(target.x - pivot.x, target.y - pivot.y);
-                bool picking = input.RightClick || (tactical && (!marked.HasValue || hovered != 0));
+                bool picking = !Reviewing && (input.RightClick || (tactical && (!marked.HasValue || hovered != 0)));
                 if (input.RightClick && !Game.CanUseTactics)
                 {
                     used = true;
@@ -387,36 +412,35 @@ namespace Strategio
                     string placementError = marked.HasValue ? Game.TacticError(anchor, marked.Value, fortifying) :
                         Game.CanPlace(anchor) ? null : "The shape needs empty squares inside the board.";
                     bool valid = placementError == null;
-                    if (marked.HasValue)
-                    {
-                        string action = fortifying ? "sacrifice this shape for a shield" : "attack";
-                        hint = placementError ?? (ShieldAttack ? "Click to choose how to attack this shielded piece." :
-                            "Click to " + action + " and skip your next turn.");
-                    }
-                    foreach (var offset in shape.Cells)
-                    {
-                        var q = anchor + offset;
-                        if (!Visible(q.x, q.y)) continue;
-                        var p = Center(q.x, q.y);
-                        c.Jewel(p, half, side, valid ? Colors[Game.Seat] : 0xf94651, 17, 0, fortifying && valid ? .26f : .68f);
-                        c.Box(p.X - half.X, p.Y - half.X, 2 * half.X, 2 * half.X, step * .09f, valid ? fortifying ? Gold : Ivory : Rose, 1, 2);
-                        if (!valid) Symbol(p, "x", step * .54f, Ivory);
-                    }
+                    hint = placementError ?? (fortifying ? "Click to preview your sacrifice and shield." :
+                        removing ? "Click to preview this attack." : "Click to preview this placement.");
                     if (input.Click)
                     {
                         used = true;
-                        if (!valid) Note(placementError);
-                        else if (ShieldAttack)
+                        if (!valid)
+                        {
+                            if (Reviewing) CancelPreview();
+                            Note(placementError);
+                        }
+                        else
                         {
                             pendingAnchor = anchor;
-                            Open(Dialog.ShieldAttack);
-                            interactive = false;
+                            pendingPierce = null;
+                            notice = "";
+                            SoundAt(0);
                         }
-                        else CommitPlacement(anchor);
                     }
+                    if (!Reviewing) DrawPreview(anchor, valid, false);
                 }
             }
-            c.Text(c.Time < until && notice != "" ? notice : hint, cx, 856, 18, c.Time < until ? Pale : Muted, Sans, .5f);
+            if (Reviewing)
+            {
+                DrawPreview(pendingAnchor.Value, true, true);
+                if (active && inGrid) Pointer = true;
+                hint = "Click another square to move the preview. Esc returns to your tray.";
+            }
+            bool showingNotice = c.Time < until && notice != "";
+            c.Text(showingNotice ? notice : hint, cx, 856, 18, showingNotice ? Pale : Muted, Sans, .5f);
         }
 
         void Shared(Point p, float size, int mask)
@@ -451,7 +475,7 @@ namespace Strategio
             c.Star(new Point(x + 247, 60), 10, Gold);
             string round = Game.Finished ? "FINISHED" : Game.Scouting ? "SCOUTING" : Game.FinalRound ? "FINAL ROUND" : "ROUND  " + Game.Round + "  /  " + Game.Setup.Deal;
             c.Text(round, x, 147, 17, Gold, Bold, 0, 2.4f);
-            if (!Game.Finished)
+            if (!Game.Finished && !(Reviewing && ShieldAttack && !pendingPierce.HasValue))
             {
                 int next = Game.Scouting ? Game.Turn : Game.Turn + 1;
                 // A seat may appear twice across a change of round. Consume
@@ -461,7 +485,10 @@ namespace Strategio
                 while (next < Game.TotalTurns)
                 {
                     int upcoming = Game.SeatAt(next);
-                    if (skipped[upcoming] >= Game.SkipCount(upcoming)) break;
+                    int owed = Game.SkipCount(upcoming);
+                    if (Reviewing && marked.HasValue && upcoming == Game.Seat)
+                        owed += pendingPierce == true ? 2 : 1;
+                    if (skipped[upcoming] >= owed) break;
                     skipped[upcoming]++;
                     next++;
                 }
@@ -476,7 +503,7 @@ namespace Strategio
                 int seat = Game.Scouting ? Game.LastActor : Game.Seat;
                 Gem(new Point(x + 24, 233), 23, seat);
                 PlayerName(seat, x + 66, 226, w - 66, 31, Ivory, Serif);
-                string info = Game.Scouting ? "Review the map" : marked.HasValue ? "Place beside the target" :
+                string info = Game.Scouting ? "Review the map" : Reviewing ? "Review your move" : marked.HasValue ? "Place beside the target" :
                     removing || fortifying ? "Choose a target" : "Your turn";
                 c.Text(info, x + 66, 258, 17, Muted);
             }
@@ -507,25 +534,105 @@ namespace Strategio
                 c.Text(countText, x + w - 6, y, Min(size + 1, 1500 / Max(1, c.Measure(countText, 22, Bold))), Ivory, Bold, 1);
             }
             string mapButton = Game.Scouting ? "End scouting" : Game.Reveal ? (territory ? "Show pieces" : "Territory map") : "Scout territory";
-            if (Button(x, 727, w, 56, mapButton, Game.Scouting, "map", Game.Reveal || Game.CanScout)) ToggleMap();
-            if (Button(x, 798, w, 56, "Request undo", false, "undo", Game.CanUndo)) Undo();
+            if (Button(x, 727, w, 56, mapButton, Game.Scouting, "map", !Reviewing && (Game.Reveal || Game.CanScout))) ToggleMap();
+            if (!Game.Reveal)
+            {
+                c.Text(Reviewing ? "Enter to confirm   /   Esc to cancel" : "Click a square to preview.", x, 817, 17, Reviewing ? Pale : Muted);
+                c.Text("Confirmed moves are final.", x, 844, 17, Muted);
+            }
         }
 
-        void DrawShape(Shape shape, Point p, int seat, float maximum)
+        void DrawShape(Shape shape, Point p, int seat, float maximum, float limit = 25)
         {
-            float step = Min(25, maximum / Math.Max(shape.Width, shape.Height));
+            float step = Min(limit, maximum / Math.Max(shape.Width, shape.Height));
             foreach (var off in shape.Cells)
             {
                 var center = p + new Point((off.x - (shape.Width - 1) * .5f) * step, (off.y - (shape.Height - 1) * .5f) * step);
                 c.Jewel(center, new Point(step * .48f, 0), new Point(0, step * .48f), Colors[seat], off.x * 7 + off.y);
             }
         }
+        void ReviewPlacement(float x, float w)
+        {
+            float mid = x + w / 2;
+            var shape = Game.Footprint;
+            var pivot = pendingAnchor.Value + shape.Pivot;
+            int tiles = shape.Cells.Length;
+            bool choice = ShieldAttack;
+            string title = fortifying ? "Fortify" : removing ? "Siege" : "Build";
+            string tileCount = tiles == 1 ? "1 tile" : tiles + " tiles";
+            c.Text("MOVE PREVIEW", x, 139, 16, Gold, Bold, 0, 2.2f);
+            c.Text(title, x, 183, 41, Ivory, Serif);
+            c.Text(Game.SingleFallback ? "Spend " + Game.Hand.Cells.Length + " tiles" : tileCount, x + w, 185, 19, Silver, Bold, 1);
+            c.Box(x, 227, w, 188, 16, Field);
+            c.Box(x, 227, w, 188, 16, Edge, 1, 1.4f);
+            DrawShape(Game.Hand, new Point(mid, 301), Game.Seat, 122, 49);
+            c.Text("Column " + (pivot.x + 1) + "     /     Row " + (pivot.y + 1), mid, 385, 18, Silver, Sans, .5f);
+
+            if (marked.HasValue)
+            {
+                var cell = marked.Value;
+                int owner = Game.Board[cell.x, cell.y];
+                int size = Game.SizeOf(Game.PieceId[cell.x, cell.y]);
+                var badge = new Point(x + 13, 455);
+                if (owner == Plague.Black) c.Obsidian(badge, new Point(11, 0), new Point(0, 11), 0);
+                else Gem(badge, 11, owner);
+                string target = owner == Plague.Black ? "Plague" : names[owner];
+                string description = target + "   /   " + size + "-tile target";
+                c.Text(description, x + 38, 455, Min(20, 20 * (w - 38) / c.Measure(description, 20, Bold)), Ivory, Bold);
+            }
+            if (choice)
+            {
+                void Option(float y, bool pierce)
+                {
+                    bool allowed = !pierce || Game.CanPierce;
+                    bool hot = allowed && Hover(x, y - 40, w, 80);
+                    if (Hit(hot) || (allowed && interactive && !used && input.Key == (pierce ? "2" : "1")))
+                    {
+                        pendingPierce = pierce;
+                        used = true;
+                    }
+                    bool selected = pendingPierce == pierce;
+                    c.Box(x, y - 40, w, 80, 12, selected ? 0x27405a : hot ? 0x213a54 : Field, allowed ? 1 : .45f);
+                    c.Box(x, y - 40, w, 80, 12, selected ? Gold : hot ? Pale : Edge, 1, selected ? 2 : 1);
+                    var center = new Point(x + 29, y);
+                    c.Dot(center, 10, selected ? Gold : Muted, allowed ? 1 : .45f);
+                    c.Dot(center, 8, Ink);
+                    if (selected) c.Dot(center, 5, Gold);
+                    c.Text(pierce ? "Pierce shield" : "Break shield", x + 54, y - 13, 20, selected ? Pale : allowed ? Ivory : Muted, Bold);
+                    string effect = !allowed ? "Needs two future turns" :
+                        pierce ? "Remove piece  /  Skip 2 turns" : "Piece stays  /  Skip 1 turn";
+                    c.Text(effect, x + 54, y + 15, 17, allowed ? Silver : Muted);
+                }
+                Option(525, false);
+                Option(620, true);
+                c.Text(!pendingPierce.HasValue ? "Choose an attack above." : Game.SingleFallback ?
+                    "One attacking tile stays." : "Your attacking shape stays.", mid, 693, 17, Pale, Sans, .5f);
+            }
+            else
+            {
+                c.Line(new Point(x, 496), new Point(x + w, 496), 1, Edge);
+                c.Text(fortifying ? "Shield the target" : removing ? "Remove the target" : "Place " + tileCount,
+                    x, 540, 24, Ivory, Bold);
+                c.Text(fortifying ? "Your selected shape is spent." : Game.SingleFallback ? "Use this shape for one tile." :
+                    removing ? "Your attacking shape stays." : "Your shape stays on the board.", x, 580, 18, Silver);
+                c.Text(marked.HasValue ? "Skip your next turn" : Game.FinalRound ? "Your final build" : "No turns skipped",
+                    x, 633, 20, Gold, Bold);
+            }
+
+            bool ready = !choice || pendingPierce.HasValue;
+            if (Button(x, 725, w, 60, "Confirm " + (fortifying ? "shield" : removing ? "attack" : "build"),
+                ready, "check", ready) || (ready && interactive && !used && !input.Click && input.Key == "Enter"))
+                CommitPlacement();
+            else if (Button(x, 798, w, 56, "Cancel", false, "x")) CancelPreview();
+        }
+
         void Tray()
         {
             const float x = 1220, w = 328;
             TopControls();
             if (Small(1364, 62, "pause")) Open(Dialog.Pause);
             if (Small(1424, 62, "book")) Help();
+            if (Reviewing) { ReviewPlacement(x, w); return; }
             if (Game.Scouting)
             {
                 c.Text("Territory", x, 161, 39, Ivory, Serif);

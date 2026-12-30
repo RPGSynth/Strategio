@@ -5,30 +5,32 @@ using Strategio;
 
 static partial class Tests
 {
+    static bool SamePosition(Match a, Match b) =>
+        a.Turn == b.Turn && a.Seat == b.Seat && a.Filled == b.Filled &&
+        a.Scouting == b.Scouting && a.Selected == b.Selected &&
+        (a.Hand == null ? b.Hand == null : b.Hand != null && a.Hand.Cells.SequenceEqual(b.Hand.Cells)) &&
+        a.SingleFallback == b.SingleFallback && a.LastGrowth == b.LastGrowth &&
+        a.Board.Cast<int>().SequenceEqual(b.Board.Cast<int>()) &&
+        a.PieceId.Cast<int>().SequenceEqual(b.PieceId.Cast<int>()) &&
+        a.PieceId.Cast<int>().Distinct().All(id => id == 0 || a.Fortified(id) == b.Fortified(id)) &&
+        a.LastBlack.SequenceEqual(b.LastBlack) && a.Map.Scores.SequenceEqual(b.Map.Scores) &&
+        a.Map.Plagued == b.Map.Plagued && a.Map.PlagueScore == b.Map.PlagueScore &&
+        a.SmallerNextDraw == b.SmallerNextDraw && a.ProjectedGrowth == b.ProjectedGrowth &&
+        a.LastSkipped.SequenceEqual(b.LastSkipped) && a.LastActionTurn == b.LastActionTurn &&
+        a.LastActor == b.LastActor && a.LastPlaced == b.LastPlaced &&
+        Enumerable.Range(0, a.Setup.Players).All(s => a.SkipCount(s) == b.SkipCount(s) &&
+            a.TileCount(s) == b.TileCount(s) && a.Tray(s).SequenceEqual(b.Tray(s))) &&
+        a.Winners.SequenceEqual(b.Winners);
+
     static void Forks()
     {
-        static bool SamePosition(Match a, Match b, bool lockUndo = false) =>
-            a.Turn == b.Turn && a.Seat == b.Seat && a.Filled == b.Filled &&
-            a.Scouting == b.Scouting && (a.CanUndo && !lockUndo) == b.CanUndo && a.Selected == b.Selected &&
-            a.SingleFallback == b.SingleFallback && a.LastGrowth == b.LastGrowth &&
-            a.Board.Cast<int>().SequenceEqual(b.Board.Cast<int>()) &&
-            a.PieceId.Cast<int>().SequenceEqual(b.PieceId.Cast<int>()) &&
-            a.PieceId.Cast<int>().Distinct().All(id => id == 0 || a.Fortified(id) == b.Fortified(id)) &&
-            a.LastBlack.SequenceEqual(b.LastBlack) && a.Map.Scores.SequenceEqual(b.Map.Scores) &&
-            a.Map.Plagued == b.Map.Plagued && a.Map.PlagueScore == b.Map.PlagueScore &&
-            a.LastSkipped.SequenceEqual(b.LastSkipped) && a.LastActionTurn == b.LastActionTurn &&
-            Enumerable.Range(0, a.Setup.Players).All(s => a.SkipCount(s) == b.SkipCount(s) &&
-                a.Tray(s).SequenceEqual(b.Tray(s))) &&
-            a.Winners.SequenceEqual(b.Winners);
-
         foreach (bool enabled in new[] { false, true })
         {
             var live = new Match(new Rules { Width = 13, Height = 17, Players = 2, PlagueEnabled = enabled }, 84, 1);
             while (!live.Finished)
             {
                 var branch = live.Fork();
-                Check(SamePosition(live, branch) && live.Hand.Cells.SequenceEqual(branch.Hand.Cells),
-                    "Fork keeps current placement and scores");
+                Check(SamePosition(live, branch), "Fork keeps current placement and scores");
                 int start = live.Turn * 23;
                 int turn = live.Turn, tray = live.Bag.Count;
                 Check(Build(branch, start) && live.Turn == turn && live.Bag.Count == tray,
@@ -47,17 +49,13 @@ static partial class Tests
         Pick(root, 5);
         root.Rotate(true);
         root.Flip();
+        var original = root.Fork();
         var attack = root.Fork();
         var anchor = Beside(attack, victim);
         Check(attack.Siege(victim, anchor) && attack.TileCount(0) == 0 && attack.SkipsNext(1), "Fork can siege");
-        Check(root.TileCount(0) == 1 && !root.SkipsNext(1), "Siege stays local");
-        var rollback = attack.Fork();
-        Check(rollback.Undo(rollback.Approver) && !rollback.Fork().CanUndo && attack.CanUndo,
-            "Undo lock copied and isolated");
-        Check(SamePosition(root, rollback, lockUndo: true) && rollback.Hand.Cells.SequenceEqual(root.Hand.Cells) &&
-            rollback.PieceId[7, 7] == 1 && attack.PieceId[7, 7] <= 0, "Undo preserves orientation and placement IDs");
-        Check(rollback.Siege(victim, anchor) && SamePosition(attack, rollback, lockUndo: true) &&
-            !rollback.Fork().CanUndo, "Replay reproduces the same outbreak and the replay lock survives a fork");
+        Check(SamePosition(root, original) && root.TileCount(0) == 1 && !root.SkipsNext(1) &&
+            root.PieceId[7, 7] == 1 && attack.PieceId[7, 7] <= 0,
+            "A siege in a fork preserves the live orientation, placement IDs and turn");
         var defense = root.Fork();
         var ally = new Cell(7, 8);
         Check(defense.Fortify(ally, Beside(defense, ally)) && defense.Fortified(2) && !root.Fortified(2), "Independent shield");
@@ -70,18 +68,16 @@ static partial class Tests
         Check(pierce.Siege(ally, strike, pierce: true) && !pierce.Fortified(2) && pierce.TileCount(1) == 0 &&
             pierce.LastSkipped.SequenceEqual(new[] { 0, 1 }) && pierce.SkipCount(0) == 1 && defense.Fortified(2),
             "Both seats skip once, leaving the attacker one more skip in this fork");
-        var restore = pierce.Fork();
-        Check(restore.Undo(restore.Approver) && restore.Fortified(2) && SamePosition(defense, restore, lockUndo: true),
-            "Undo restores shield, pending skips and prior outbreaks");
-        Check(restore.Siege(ally, strike, pierce: true) && SamePosition(pierce, restore, lockUndo: true),
-            "Piercing replay gives the original turn order and Plague draws");
-        Check(restore.Pass() && restore.SkipCount(0) == 0 && pierce.SkipCount(0) == 1,
+        Check(defense.Siege(ally, strike, pierce: true) && SamePosition(pierce, defense),
+            "Committing the piercing attack reproduces the predicted turn order and Plague draws");
+        Check(defense.Pass() && defense.SkipCount(0) == 0 && pierce.SkipCount(0) == 1,
             "The remaining skip belongs to each branch independently");
         var scout = root.Fork();
         Check(scout.Scout() && scout.Fork().Scouting, "Copy scouting state");
         var exit = scout.Fork();
         exit.EndScout();
-        Check(scout.Scouting && exit.CanAct && !exit.CanUndo, "Exit scout only in fork");
+        Check(scout.Scouting && exit.CanAct && exit.Turn == scout.Turn &&
+            exit.LastBlack.SequenceEqual(scout.LastBlack), "Exiting scout in a fork leaves the turn and growth unchanged");
 
         var parallel = new Match[32];
         Parallel.For(0, parallel.Length, i =>

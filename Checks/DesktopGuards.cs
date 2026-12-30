@@ -30,48 +30,85 @@ static partial class Tests
             return app.Game;
         }
 
-        // The middle of Pass, Approve and Leave match overlaps playable squares.
+        void CheckPreview(Match current, Match before, string action)
+        {
+            Check(current.Turn == before.Turn && current.Seat == before.Seat && !current.Reveal &&
+                current.Filled == before.Filled && current.Map == before.Map &&
+                current.Selected == before.Selected && current.Hand.Cells.SequenceEqual(before.Hand.Cells) &&
+                current.Board.Cast<int>().SequenceEqual(before.Board.Cast<int>()) &&
+                current.PieceId.Cast<int>().SequenceEqual(before.PieceId.Cast<int>()) &&
+                current.LastBlack.SequenceEqual(before.LastBlack) &&
+                Enumerable.Range(0, current.Setup.Players).All(s =>
+                    current.Tray(s).SequenceEqual(before.Tray(s)) && current.SkipCount(s) == before.SkipCount(s)),
+                action + " leaves the board, score, Plague, tray, and turn costs unchanged");
+        }
+
+        // Pass and Leave match overlap playable squares and other dialogs.
         var m = Start();
-        Frame("P"); Tap(930, 550); Frame(); Tap(932, 549);
-        Check(m.Turn == 1 && m.Filled == 0, "Double-clicking Pass cannot build for the next player");
-        Frame("U"); Frame("Enter"); Frame("Undo");
-        Check(m.Turn == 1, "Keyboard shortcuts cannot accept an undo");
-        Tap(930, 550); Frame(); Tap(930, 550);
-        Check(m.Turn == 0 && m.Filled == 0, "Approving undo twice does not spend the replay");
-        time += app.DoubleClickSeconds;
-        Tap(930, 550);
-        Check(m.Turn == 1 && m.Filled > 0 && !m.CanUndo, "A deliberate later click can place the replay");
+        Frame("P"); Tap(930, 550); Frame(); Tap(932, 549); Frame("Enter");
+        Check(m.Turn == 1 && m.Filled == 0, "Double-clicking Pass cannot pin a build for the next player");
         Frame("Escape"); Tap(930, 550); Frame(); Tap(930, 550);
         Check(app.Game == m && m.Turn == 1, "Double-clicking New match cannot confirm abandonment");
         time += app.DoubleClickSeconds;
         Tap(930, 550);
         Check(app.Game == null, "A deliberate confirmation leaves the match");
 
-        m = Start(plague: true);
-        var opening = m.LastBlack.ToArray();
-        Frame("P"); Frame("Enter");
-        Check(m.Approver == m.Seat && m.Approver != m.LastActor && !m.Undo(m.LastActor),
-            "The player who passed cannot approve undoing a Plague draw");
-        Frame("U"); Tap(930, 550);
-        Check(m.Turn == 0 && m.LastBlack.SequenceEqual(opening), "Independent approval restores the previous draw");
-        Frame("P"); Frame("Enter");
-        Check(!m.CanUndo, "One approval cannot be reused to preview more draws");
-
-        // A fortification leaves its payment square empty and usable by the next seat.
         m = Start();
-        Pick(m, 1); Tap(765, 420);
-        Pick(m, 1); Tap(811, 420);
-        Check(m.LastActor == m.Seat && m.Approver != m.LastActor && !m.Undo(m.LastActor),
-            "A back-to-back turn still needs a different approver");
-        Pick(m, 1); Frame("G"); Tap(811, 420); Tap(856, 420);
-        Pick(m, 1); Tap(856, 420);
-        Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2), "Fortifying twice cannot build on the spent square");
-        Tap(901, 420);
-        Check(m.Turn == 4 && m.Filled == 3, "A different square works immediately after handover");
+        Pick(m, 1);
+        var before = m.Fork();
+        Tap(765, 420); Tap(765, 420); Tap(811, 420);
+        CheckPreview(m, before, "Repositioning a pending shape");
+        Tap(1384, 825); Frame(); Tap(1384, 825); Frame("Enter");
+        CheckPreview(m, before, "Double-clicking Cancel above Pass");
+        Tap(765, 420); Tap(811, 420); Frame("", 950, 340);
+        Tap(1299, 755); Frame(); Tap(1299, 755);
+        Check(m.Turn == 1 && m.Filled == 1 && m.PieceId[8, 7] == 1 && m.PieceId[7, 7] == 0,
+            "Confirm places only the repositioned shape and ignores subsequent hover");
+        Pick(m, 1); Tap(765, 420); Frame("Enter");
+        Check(m.Turn == 2 && m.Filled == 2, "Double-clicking Confirm cannot arm Siege on the next turn");
+
+        // The second player opens round two and can protect the piece just built.
+        Pick(m, 1); Frame("G"); Tap(765, 420);
+        before = m.Fork();
+        Tap(720, 420); Frame("Escape"); Frame("Enter");
+        CheckPreview(m, before, "Cancelling a fortification");
+        Check(!m.Fortified(2), "A cancelled fortification leaves no shield");
+        Tap(720, 420); Frame("Enter");
+        Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2) && m.SkipsNext(m.LastActor),
+            "Repositioning after Escape retains the target and spends the shape only on confirmation");
+        Pick(m, 1); Frame("X"); Tap(765, 420);
+        before = m.Fork();
+        Tap(765, 465); Frame("Enter"); Tap(1384, 755);
+        CheckPreview(m, before, "Trying to confirm without an attack choice");
+        Tap(1384, 525); Tap(1384, 620); Tap(1384, 825);
+        CheckPreview(m, before, "Changing shield attack costs then cancelling");
+        Check(m.Fortified(2), "Choosing a shield attack cannot break the shield");
+        Tap(765, 465); Frame("Enter");
+        CheckPreview(m, before, "Cancelling clears the previous shield choice");
+        Tap(1384, 525); Frame("Enter");
+        Check(m.LastActionTurn == 4 && m.Filled == 3 && !m.Fortified(2) && m.PieceId[7, 7] == 2,
+            "The final choice breaks only the shield");
+
+        m = Start(plague: true);
+        var target = m.LastBlack[0];
+        Pick(m, 5);
+        var anchor = Beside(m, target);
+        var pivot = anchor + m.Footprint.Pivot;
+        void TapCell(Cell cell) => Tap((int)(426 + 45.25 * (cell.x + .5)), (int)(81 + 45.25 * (cell.y + .5)));
+        Frame("X"); TapCell(target);
+        before = m.Fork();
+        TapCell(pivot); Frame(); Tap(1384, 825); Frame("Enter");
+        CheckPreview(m, before, "Cancelling a Plague siege");
+        TapCell(pivot); Tap(1384, 755);
+        Check(m.LastActionTurn == 1 && m.Filled == 5 && m.LastGrowth == Plague.Growth.Seed,
+            "Only a confirmed siege triggers a fresh outbreak");
+        before = m.Fork();
+        Frame("U"); Frame("Undo"); Tap(930, 550);
+        CheckPreview(m, before, "Former undo shortcuts and approval location after a fresh draw");
 
         m = Start(side: 64);
-        Pick(m, 1); Tap(782, 437);
-        Pick(m, 1); Tap(793, 437);
+        Pick(m, 1); Tap(782, 437); Frame("Enter");
+        Pick(m, 1); Tap(793, 437); Frame("Enter");
         Check(m.Turn == 2 && m.Filled == 2, "Quick clicks on adjacent squares work even on the largest board");
     }
 }

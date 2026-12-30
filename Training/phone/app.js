@@ -38,7 +38,7 @@ const client = savedClient || Array.from(crypto.getRandomValues(new Uint8Array(1
 store(clientKey,client);
 let game, policy, revision, busy = false, inGame = false, connected = false;
 let slot = 0, transform = 0, kind = 0, aim = null, target = null, map = false, zoom = false, toastTimer;
-const labels = ["Place piece","Place & attack","Reinforce","Pass","Pierce shield","Scout"];
+const labels = ["Confirm build","Confirm attack","Confirm shield","Confirm pass","Confirm pierce","Confirm scout"];
 const prefersPlague = () => $("plague").getAttribute("aria-checked") === "true";
 function toast(text) {
   clearTimeout(toastTimer);
@@ -57,18 +57,24 @@ function dialog(title, html, label="Got it", confirm=null) {
   $("modalBody").innerHTML=html;
   byId("approve",label || "");
   visible("approve",!!label);
-  $("approve").onclick=()=>{$("modal").close();if(confirm) confirm()};
+  visible("decline",!!confirm);
+  $("approve").onclick=()=>{
+    if(!$("modal").open)return;
+    $("modal").close();
+    if(confirm)confirm();
+  };
   clearTimeout(timer);
   $("modal").showModal();
 }
-$("close").onclick=()=>$("modal").close();
+$("close").onclick=$("decline").onclick=()=>$("modal").close();
 $("help").onclick=()=>dialog("How to play",
   "<p><strong>Watch AI vs AI.</strong> Azure and Crimson both use the best loaded policy. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
-  "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Confirm with Place piece. Each action spends a shape.</p>"+
+  "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Tap again to adjust. Cancel clears the preview for free. Confirming spends the shape and makes the move final.</p>"+
   "<p><strong>Attack.</strong> In Tactics, preview your shape beside a red or black piece of equal or smaller size. Tap the target, then confirm. Remove the piece or, if shielded, break only its shield. Your shape stays. You skip your next turn.</p>"+
   "<p><strong>After a hit.</strong> Losing a piece leaves your other pieces open to attack immediately. A shield protects only the piece you reinforce.</p>"+
-  "<p><strong>Pierce.</strong> Choose Pierce to remove a shield and its piece together. Your shape stays and you skip two turns. You must have two future turns left.</p>"+
+  "<p><strong>Shielded targets.</strong> Switch between Break and Pierce in the preview. Break removes the shield and costs one future turn. Pierce removes both shield and piece and requires two turns to skip. Your attacking shape stays.</p>"+
   "<p><strong>Reinforce.</strong> Spend your shape beside a blue or black piece. Your shape disappears and you skip your next turn. Shields last until broken and cannot stack.</p>"+
+  "<p><strong>Pass or Scout.</strong> Check the piece you will spend before confirming. Both use this turn. Scout also reveals the territory map and exact scores.</p>"+
   "<p><strong>Final round.</strong> All tactics close, including Pass and Scout. Any skips you owe still apply. If you have a turn, place a shape.</p>"+
   "<p><strong>Win territory.</strong> Seal every path to the board edge to form a pocket. Diagonal gaps do not count. Intact walls keep neighboring pockets separate. Only the outer wall votes, once per tile. A detached piece blocks squares without voting. A detached ring can win its own interior. The color with the most votes claims the empty squares. Tied leaders split them equally.</p>"+
   "<p><strong>Score tiles.</strong> Exposed tiles earn one point each. Leaders also score their own tiles along a pocket. A divider can vote on both sides but earns at most one point. Buried tiles are judged piece by piece. The surrounding tiles vote and the piece keeps its buried points if its owner leads or ties.</p>"+
@@ -304,8 +310,15 @@ function paint(){
   DuelBoard.draw($("board"),game,o);
   const ready=!!o.valid;
   $("commit").disabled=!ready;
-  byId("commit",kind===1 && game.shields.includes(o.targetId)?"Break shield":labels[kind]);
-  visible("cancel",kind!==0);
+  const shielded=(kind===1 || kind===4) && o.targetValid && game.shields.includes(o.targetId);
+  visible("shieldChoice",!!shielded);
+  if(shielded){
+    $("breakShield").setAttribute("aria-pressed",String(kind===1));
+    $("pierceShield").setAttribute("aria-pressed",String(kind===4));
+    $("pierceShield").disabled=!game.canPierce;
+  }
+  byId("commit",shielded && kind===1?"Confirm break":labels[kind]);
+  visible("cancel",!!aim || kind!==0);
   const msg=$("feedback");
   msg.className="feedback";
   if(game.watch){
@@ -314,15 +327,19 @@ function paint(){
     msg.textContent=map?"Stars score territory. Stripes split it. Crosses score zero.":"Showing pieces and shields.";
   }else if(kind){
     if(ready || o.error)msg.classList.add(ready?"good":"warn");
-    const action=kind===2?"Spend your shape to add a shield":kind===4?"Remove shield and piece":
-      game.shields.includes(o.targetId)?"Break shield only":"Remove piece";
+    const owner=target && game.board[target.x+game.width*target.y];
+    const victim=owner===-2?"the Plague’s":owner===1?"Crimson’s":"your";
+    const action=kind===2?"Spend your shape to shield "+victim+" piece":kind===4?"Remove "+victim+" shield and piece":
+      shielded?"Break "+victim+" shield only":"Remove "+victim+" piece";
     const cost=kind===4?". Skip two turns.":". Skip one turn.";
     msg.textContent=o.error || (ready ? action+cost :
       !aim ? (target?"Tap empty space beside the target.":"Preview a placement beside the target.") :
       o.eligible.size?"Tap a gold outline to choose the target.":"No target here. Try a different placement.");
   }else if(aim){
     msg.classList.add(ready?"good":"warn");
-    msg.textContent=ready?"Preview ready. Confirm below or tap to adjust.":o.error||"That space is occupied. Tap another square.";
+    const preview=game.singleFallback?"Spend your "+game.tray[slot].length+"-tile shape to place one tile.":
+      "Place "+o.cells.length+(o.cells.length===1?" tile":" tiles")+". Tap the board to adjust.";
+    msg.textContent=ready?preview:o.error||"That space is occupied. Tap another square.";
   }else{
     msg.textContent=game.singleFallback?"No whole shape fits. Place one square.":"Tap a square to preview your piece.";
   }
@@ -333,7 +350,8 @@ function drawTray(){
   for(const [i,b] of [...tray.children].entries()){
     b.classList.toggle("selected",slot===i);
     b.setAttribute("aria-pressed",String(slot===i));
-    DuelBoard.shape(b.firstChild,slot===i?piece():game.tray[i]);
+    // Keep the full cost visible even when the board only fits a single tile.
+    DuelBoard.shape(b.firstChild,slot===i&&!game.singleFallback?piece():game.tray[i]);
   }
 }
 function setZoom(next){
@@ -354,7 +372,22 @@ $("board").onclick=event=>{
 };
 $("rotate").onclick=()=>{transform=(transform&4)|((transform+1)%4);drawTray();paint()};
 $("flip").onclick=()=>{transform=((transform^4)&4)|((4-(transform%4))%4);drawTray();paint()};
-$("cancel").onclick=()=>{kind=0;target=null;configure();paint();drawTray()};
+function cancelPreview(){
+  kind=0;
+  aim=target=null;
+  configure();
+  paint();
+  drawTray();
+}
+$("cancel").onclick=cancelPreview;
+function chooseShieldAttack(id){
+  if(game.finalRound || (id===4 && !game.canPierce))return;
+  kind=id;
+  configure();
+  paint();
+}
+$("breakShield").onclick=()=>chooseShieldAttack(1);
+$("pierceShield").onclick=()=>chooseShieldAttack(4);
 function configure(){
   if(game.finalRound){kind=0;target=null}
   $("rotate").disabled=$("flip").disabled=game.singleFallback;
@@ -513,7 +546,16 @@ $("tactics").onclick=()=>{
     $("modal").close();
     const id=+b.dataset.tactic;
     if(id===1 || id===2 || id===4){kind=id;target=null;configure();drawTray();paint()}
-    else dialog(labels[id]+"?",items.find(item=>item[0]===id)[2]+" This costs your selected shape and one turn.",labels[id],()=>move(id));
+    else {
+      cancelPreview();
+      const shape=game.tray[slot];
+      const cost="Piece "+(slot+1)+" · "+shape.length+(shape.length===1?" tile":" tiles");
+      const effect=id===3?"Discard this piece and end your turn.":"Spend this piece and your turn to see exact scores and territory.";
+      dialog(id===3?"Pass turn?":"Scout territory?",
+        '<div class="row"><canvas id="spentShape" aria-hidden="true"></canvas><div><strong>'+cost+'</strong><p>'+effect+'</p></div></div>',
+        labels[id],()=>move(id));
+      DuelBoard.shape($("spentShape"),game.singleFallback?shape:piece());
+    }
   });
 };
 new ResizeObserver(()=>{if(inGame){paint();drawTray()}else art()}).observe(document.querySelector("main"));

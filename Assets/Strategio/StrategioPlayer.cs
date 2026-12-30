@@ -68,7 +68,7 @@ namespace Strategio
             input.Text=Input.inputString;
             if(input.Text.Length>0) input.Key=input.Text.Substring(0,1).ToUpperInvariant();
             foreach(var pair in Keys) if(Input.GetKeyDown(pair.key)) input.Key=pair.label;
-            if(Input.GetKey(KeyCode.LeftControl) && Input.GetKeyDown(KeyCode.Z)) input.Key="Undo";
+            if((Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) && Input.GetKeyDown(KeyCode.Z)) input.Key="";
             table.Frame(Screen.width,Screen.height,Time.unscaledTime,input);
 
             if(canvas.Count>capacity)
