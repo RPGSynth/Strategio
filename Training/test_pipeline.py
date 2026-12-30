@@ -31,16 +31,14 @@ class Predictions:
 
 
 class PipelineTests(unittest.TestCase):
-    def test_square_range_in_training_and_championship(self):
+    def test_square_range_in_both_simulators(self):
         args = settings(256)
         args.min_side, args.max_side, args.square_only = 16, 30, True
         args.sims = 1
-        for evaluation in (False, True):
-            with self.subTest(evaluation=evaluation):
+        for simulator in (Arena, PipelinedArena):
+            with self.subTest(simulator=simulator.__name__):
                 net = Predictions(args)
-                net.set_roots = MagicMock()
-                worker = Arena(args, 721, evaluation=True) if evaluation else PipelinedArena(args, 721)
-                with worker:
+                with simulator(args, 721) as worker:
                     roots, _, info = worker.turn(net)
                 side = info[:, 3].astype(int)
                 np.testing.assert_array_equal(side, info[:, 4])
@@ -48,9 +46,7 @@ class PipelineTests(unittest.TestCase):
                 cells = roots[:, 384 + 64 * args.candidates:].reshape(args.actors, 30, 30, 12)
                 np.testing.assert_array_equal(cells[:, :, :, 0].sum((1, 2)), side ** 2)
                 np.testing.assert_array_equal(info[:, 6], 2 * (side ** 2 // np.where(info[:, 2], 8, 6)))
-                if evaluation:
-                    np.testing.assert_array_equal(roots[::2], roots[1::2])
-                    self.assertEqual(info[:, 2].sum(), args.actors // 2)
+                self.assertEqual(set(info[:, 2]), {0, 1})
 
     def test_every_decision_has_search_targets(self):
         args = settings(32)

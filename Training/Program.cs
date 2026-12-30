@@ -5,35 +5,12 @@ namespace SelfPlay;
 
 static class Program
 {
-    internal static Actor[] CreateActors(int batch, int min, int max, int k, int seed, double plagueRate,
-        bool evaluation, bool squareOnly = false)
-    {
-        var workers = new Actor[batch];
-        if (!evaluation)
-        {
-            for (int i = 0; i < batch; i++)
-                workers[i] = new Actor(unchecked(seed + 65537 * i), min, max, k, plagueRate, squareOnly: squareOnly);
-            return workers;
-        }
-
-        // Adjacent rows play the same deal with the models swapped by Python.
-        // Stratify the modes across pairs without changing an actor's RNG.
-        if (batch < 2 || batch % 2 != 0) throw new ArgumentException("Evaluation requires complete pairs.");
-        var modes = new bool[batch / 2];
-        Array.Fill(modes, true, 0, (int)Math.Round(modes.Length * plagueRate));
-        new Random(seed ^ 0x2548197).Shuffle(modes.AsSpan());
-        for (int i = 0; i < batch; i++)
-            workers[i] = new Actor(unchecked(seed + 65537 * (i / 2)), min, max, k,
-                modes[i / 2] ? 1 : 0, evaluation: true, squareOnly: squareOnly);
-        return workers;
-    }
-
     // One mapped buffer and blocking pipe signals for each search phase. Each
     // side owns the buffer until it explicitly passes control to the other.
     static unsafe int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--test") return WorkerTests.Run();
-        if (args.Length != 10 && !(args.Length == 11 && args[10] == "--square-only"))
+        if (args.Length != 9 && !(args.Length == 10 && args[9] == "--square-only"))
         {
             Console.Error.WriteLine("Start this worker through train.py");
             return 2;
@@ -42,17 +19,11 @@ static class Program
         int k = int.Parse(args[4]), sims = int.Parse(args[5]), seed = int.Parse(args[6]);
         int threads = int.Parse(args[7]);
         double plagueRate = double.Parse(args[8], CultureInfo.InvariantCulture);
-        if (args[9] is not ("play" or "duel"))
-        {
-            Console.Error.WriteLine("Expected worker mode 'play' or 'duel'.");
-            return 2;
-        }
         if (sims < 1)
         {
             Console.Error.WriteLine("Every move requires at least one search simulation.");
             return 2;
         }
-        bool test = args[9] == "duel";
         int bytes = Encoder.Bytes(max, k);
         using var file = new FileStream(args[0], FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
         using var buffer = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.ReadWrite,
@@ -67,7 +38,9 @@ static class Program
             output.Flush();
             return input.ReadByte();
         }
-        var workers = CreateActors(batch, min, max, k, seed, plagueRate, test, squareOnly: args.Length == 11);
+        var workers = new Actor[batch];
+        for (int i = 0; i < batch; i++)
+            workers[i] = new Actor(unchecked(seed + 65537 * i), min, max, k, plagueRate, squareOnly: args.Length == 10);
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = threads };
         byte* ptr = null;
         view.SafeMemoryMappedViewHandle.AcquirePointer(ref ptr);
@@ -78,13 +51,7 @@ static class Program
             // Each actor owns both of its rows. Accept the previous prediction
             // and prepare the next leaf (or commit) in a single parallel pass.
             int round = 0;
-            Action<int> observe = i =>
-            {
-                workers[i].Observe((byte*)start + i * bytes, true);
-                // The deciding model evaluates its entire tree, even when
-                // the simulated leaf belongs to the opposite seat.
-                if (test) ((float*)replies)[i * (k + Actor.InfoSize) + k] = workers[i].DecisionSeat;
-            };
+            Action<int> observe = i => workers[i].Observe((byte*)start + i * bytes, true);
             Action<int> advance = i =>
             {
                 var actor = workers[i];
@@ -96,7 +63,7 @@ static class Program
             while (true)
             {
                 Parallel.For(0, batch, parallel, observe);
-                if (Signal(test ? 'D' : 'R') != '.') return 0;
+                if (Signal('R') != '.') return 0;
                 for (round = 0; round <= sims; round++)
                 {
                     if (round > 0 && Signal('S') != '.') return 0;

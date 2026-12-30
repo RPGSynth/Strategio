@@ -1,13 +1,11 @@
 """Train one shared policy/value network on real 1v1 Strategio games."""
 import argparse
 from contextlib import contextmanager
-from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import random
-import shutil
 import signal
 import time
 
@@ -15,13 +13,11 @@ import numpy as np
 import torch
 
 from arena import Arena, PipelinedArena, WORKER, row_bytes, sample_board
-from championship import benchmark
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-# This identifies game rules, independently of the evaluation method.
-EVAL_RULES = 12
-TRAINING_MODE = "alphago_zero"
+GAME_RULES = 12
+TRAINING_MODE = "alphazero"
 
 
 def arguments():
@@ -39,23 +35,20 @@ def arguments():
     p.add_argument("--lr", type=float, default=.00065)
     p.add_argument("--min-side", type=int, default=8)
     p.add_argument("--max-side", type=int, default=16)
-    p.add_argument("--square-only", action="store_true", help="Draw one side length per game for self-play and evaluation")
+    p.add_argument("--square-only", action="store_true", help="Draw one side length per self-play game")
     p.add_argument("--plague-rate", type=float, default=.5)
     p.add_argument("--seed", type=int, default=3419)
     p.add_argument("--port", type=int, default=8756, help="Local monitor, 0 to disable")
     p.add_argument("--save-every", type=int, default=500, help="Checkpoint every N batches of moves")
-    p.add_argument("--eval-every", type=int, default=2000, help="Challenge the current champion every N batches, 0 to skip")
     p.add_argument("--log-every", type=int, default=50)
     p.add_argument("--cpu", action="store_true")
     p.add_argument("--no-graph", action="store_true")
     p.add_argument("--resume", action="store_true")
-    p.add_argument("--eval-seed", type=int, default=922337)
-    p.add_argument("--evaluate", action="store_true", help="Play latest.pt against best.pt without promoting or training")
     a = p.parse_args()
     if not 4 <= a.min_side <= a.max_side <= 64 or (a.plague_rate > 0 and a.max_side < 8):
         p.error("Valid board sides are 4..64. Plague needs a maximum of at least 8.")
-    if not 0 <= a.plague_rate <= 1 or a.minutes < 0 or a.eval_every < 0 or not 0 <= a.port <= 65535:
-        p.error("Invalid probability, time limit, evaluation frequency or port.")
+    if not 0 <= a.plague_rate <= 1 or a.minutes < 0 or not 0 <= a.port <= 65535:
+        p.error("Invalid probability, time limit or port.")
     if not 4 <= a.candidates <= 256 or not 1 <= a.sims <= 512 or not 1 <= a.actors <= 2048:
         p.error("Use 4..256 candidates, 1..512 simulations and 1..2048 actors.")
     if a.pipeline and a.actors % 2:
@@ -187,57 +180,6 @@ def replace(src, dest):
             time.sleep(.025)
 
 
-def load_champion(path):
-    incumbent = torch.load(path, map_location="cpu", weights_only=True)
-    if incumbent["version"] != CHECKPOINT_VERSION:
-        raise ValueError("Incompatible champion checkpoint")
-    return incumbent
-
-
-def challenge(a, inference, counts, metrics, save):
-    """Run a new series only for a newer trained challenger, including on resume."""
-    path = a.run / "best.pt"
-    step = counts["step"]
-    # A legacy rating or different rules cannot confer a win or block one.
-    if metrics.get("eval_kind") != "head_to_head" or metrics.get("eval_rules") != EVAL_RULES:
-        for key in list(metrics):
-            if key.startswith("eval_") or key == "best_eval":
-                del metrics[key]
-    metrics.update(eval_kind="head_to_head", eval_rules=EVAL_RULES)
-    incumbent = load_champion(path) if path.is_file() else None
-    opponent = incumbent["counts"]["step"] if incumbent is not None else None
-    previous = metrics.get("best_step")
-    metrics["best_step"] = opponent
-    if not counts["updates"]:
-        return
-    if opponent is None:
-        # Seed the league with a trained model once. No fabricated match score.
-        metrics["best_step"] = step
-        print(f"Initial champion at step {step}", flush=True)
-    else:
-        if step <= opponent or (previous == opponent and metrics.get("eval_step") == step):
-            return
-        seed = random.Random((a.eval_seed << 32) + step).randrange(2**30)
-        result = benchmark(a, inference, incumbent, seed)
-        promoted = result["eval_wins"] > result["eval_losses"]
-        metrics.update(result, eval_step=step, eval_promoted=promoted)
-        if promoted:
-            metrics["best_step"] = step
-        print(f"Step {step} vs champion {opponent} | {result['eval_wins']} wins, "
-              f"{result['eval_losses']} losses, {result['eval_ties']} shared, "
-              f"{result['eval_plague_losses']} Plague | {'promoted' if promoted else 'defended'}", flush=True)
-        if not promoted:
-            save()
-            return
-
-    # Publish only a complete file. If interrupted after saving latest.pt,
-    # the real incumbent on disk takes precedence at the next launch.
-    save()
-    tmp = path.with_suffix(".tmp")
-    shutil.copyfile(a.run / "latest.pt", tmp)
-    replace(tmp, path)
-
-
 def train(a):
     device = torch.device("cuda" if torch.cuda.is_available() and not a.cpu else "cpu")
     gpu = device.type == "cuda"
@@ -255,18 +197,19 @@ def train(a):
     counts = dict.fromkeys(keys, 0)
     prior_time = 0
     metrics = {}
-    if a.resume or a.evaluate:
+    if a.resume:
         saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
         if saved["version"] != CHECKPOINT_VERSION:
             raise ValueError("This checkpoint is incompatible with the current tactics. Use a new --run directory.")
         model.load_state_dict(saved["model"])
-        if not a.evaluate:
-            opt.load_state_dict(saved["optimizer"])
-            for group in opt.param_groups:
-                group.update(lr=a.lr, fused=gpu)
+        opt.load_state_dict(saved["optimizer"])
+        for group in opt.param_groups:
+            group.update(lr=a.lr, fused=gpu)
         counts = saved["counts"].copy()
         prior_time = saved["elapsed"]
-        metrics = saved["metrics"]
+        # Retain learning statistics from older runs without carrying over match results.
+        metrics = {k: v for k, v in saved["metrics"].items()
+                   if k in ("policy_loss", "value_loss", "entropy", "search_depth")}
         del saved
         # A resumed run starts fresh games and refills its replay from the current policy.
         np.random.seed((a.seed + counts["step"]) % 2**32)
@@ -274,13 +217,10 @@ def train(a):
         raise FileExistsError("Use --resume or give --run a new directory.")
     print(f"{label} | {sum(p.numel() for p in model.parameters()):,} parameters | {a.run}", flush=True)
     use_graph = not a.no_graph and gpu
+    # Both seats search with the learner itself. AdamW updates the same tensors
+    # read by the next batch, including when CUDA graph replay is enabled.
     inference = Inference(model, a.actors // (2 if a.pipeline else 1), row_bytes(a), device, use_graph)
     captured_update = None
-    if a.evaluate:
-        incumbent = load_champion(a.run / "best.pt")
-        result = benchmark(a, inference, incumbent, a.eval_seed)
-        print(json.dumps(dict(result, eval_step=counts["step"], eval_rules=EVAL_RULES)))
-        return
     if a.games and counts["games"] >= a.games:
         print("Game target already reached. Increase --games to continue.")
         return
@@ -310,65 +250,45 @@ def train(a):
     start = mark = time.perf_counter()
     last = counts.copy()
     last_save = start
+    saved_step = counts["step"] if a.resume else None
     last_frame = 0
+    launch_updates = counts["updates"]
     replay = Replay(a)
 
     def save():
-        nonlocal last_save
+        nonlocal last_save, saved_step
         tmp = checkpoint.with_suffix(".tmp")
         torch.save(dict(version=CHECKPOINT_VERSION, model=model.state_dict(), optimizer=opt.state_dict(),
                         counts=counts, metrics=metrics, elapsed=prior_time+time.perf_counter()-start,
                         config=params), tmp)
         replace(tmp, checkpoint)
+        saved_step = counts["step"]
         last_save = time.perf_counter()
-
-    # Bootstrap with the learner until the first champion. Only promotions
-    # can update the frozen network used to search the next self-play move.
-    player, player_step = inference, None
-
-    def update_player():
-        nonlocal player, player_step
-        champion = load_champion(a.run / "best.pt")
-        if player is inference:
-            frozen = deepcopy(model).eval().requires_grad_(False)
-            player = Inference(frozen, len(inference.inputs), row_bytes(a), device, use_graph)
-        # Copy into the tensors captured by the inference graph in place.
-        player.model.load_state_dict(champion["model"])
-        player_step = champion["counts"]["step"]
-        metrics["best_step"] = player_step
-
-    def evaluate():
-        challenge(a, inference, counts, metrics, save)
-        if metrics["best_step"] is not None and player_step != metrics["best_step"]:
-            update_player()
 
     def record(status):
         nonlocal mark, last
         now = time.perf_counter()
         rates = {k + "_s": round((counts[k] - last[k]) / max(.001, now - mark), 2)
                  for k in ("games", "moves", "nodes", "searched_moves", "updates")}
-        row = dict(**counts, **metrics, **rates, game_rules=EVAL_RULES, status=status, actors=a.actors, sims=a.sims,
-                   search_every=1, training_mode=TRAINING_MODE, self_play_step=player_step, pipeline=a.pipeline,
+        row = dict(**counts, **metrics, **rates, game_rules=GAME_RULES, status=status, actors=a.actors, sims=a.sims,
+                   search_every=1, training_mode=TRAINING_MODE, self_play_step=counts["step"],
+                   saved_step=saved_step, pipeline=a.pipeline,
                    device=label, elapsed=round(now-start+prior_time, 2),
                    utc=datetime.now(timezone.utc).isoformat(), replay=replay.count)
         with log.open("a", encoding="utf-8") as f:
             print(json.dumps(row, allow_nan=False), file=f)
         print(f"{status} step {row['step']} | {row['games']:,} games | {row['moves_s']:,.0f} moves/s "
               f"| {row['nodes_s']:,.0f} nodes/s | updates {row['updates']:,} "
-              f"| eval {row.get('eval_win', '-')}", flush=True)
+              f"| saved step {saved_step if saved_step is not None else '-'}", flush=True)
         mark, last = now, counts.copy()
 
     seed = random.Random((a.seed << 32) + counts["step"]).randrange(2**30)
     simulator = PipelinedArena if a.pipeline else Arena
     try:
-        if a.eval_every:
-            evaluate()
-        elif (a.run / "best.pt").is_file():
-            update_player()
         record("running")
         with simulator(a, seed) as boards:
             while True:
-                roots, pi, info = boards.turn(player)
+                roots, pi, info = boards.turn(inference)
                 labelled = replay.append(roots, pi, info)
                 done = info[:, 1].astype(int)
                 endings = np.bincount(done, minlength=5)
@@ -413,14 +333,10 @@ def train(a):
                 if (a.games and counts["games"] >= a.games) or (a.minutes and now-start >= a.minutes*60):
                     status = "complete"
                     break
-                if a.eval_every and step % a.eval_every == 0:
-                    evaluate()
-                if step % a.save_every == 0 or now-last_save >= 90 or counts["updates"] == 1:
+                if step % a.save_every == 0 or now-last_save >= 90 or counts["updates"] == launch_updates + 1:
                     save()
                 if step % a.log_every == 0 or now-mark >= 5:
                     record("running")
-        if a.eval_every and status == "complete":
-            evaluate()
         save()
         record(status)
     finally:

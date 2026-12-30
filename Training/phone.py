@@ -34,7 +34,7 @@ class Problem(Exception):
     pass
 
 
-class Champion:
+class Policy:
     def __init__(self, path):
         self.path = path
         self.model = self.meta = None
@@ -50,10 +50,7 @@ class Champion:
         model.load_state_dict(data["model"])
         if not all(torch.isfinite(t).all().item() for t in model.parameters()):
             raise ValueError("Nonfinite weights")
-        meta = dict(step=data["counts"]["step"], games=data["counts"]["games"],
-                    credit=data["metrics"].get("eval_win"), trials=data["metrics"].get("eval_games"))
-        if self.meta and meta["step"] < self.meta["step"]:
-            raise ValueError("Checkpoint is older than the active champion")
+        meta = dict(step=data["counts"]["step"], games=data["counts"]["games"])
         self.model, self.meta = model.eval(), meta
 
     @torch.inference_mode()
@@ -131,7 +128,13 @@ class Table:
         self.key = key
         self.lock = threading.Lock()
         self.games = collections.OrderedDict()
-        self.policy = Champion(run / "best.pt")
+        self.policy = Policy(run / "latest.pt")
+
+    def refresh_policy(self):
+        try:
+            self.policy.refresh()
+        except Exception as exc:
+            raise Problem("Latest policy unavailable. The current policy is still loaded.") from exc
 
     def training(self):
         try:
@@ -141,8 +144,8 @@ class Table:
             for row in reversed(rows[-2:]):
                 try:
                     src = json.loads(row)
-                    return {k: src.get(k) for k in ("games", "plague_games", "classic_games", "best_step",
-                                                   "status", "utc", "moves_s", "games_s")}
+                    return {k: src.get(k) for k in ("games", "plague_games", "classic_games", "step",
+                                                   "saved_step", "training_mode", "status", "utc", "moves_s", "games_s")}
                 except ValueError:
                     pass
         except OSError:
@@ -160,10 +163,7 @@ class Table:
             if op == "summary":
                 return dict(policy=self.policy.meta, training=self.training())
             if op == "refresh":
-                try:
-                    self.policy.refresh()
-                except Exception:
-                    raise Problem("Best model unavailable. Your current opponent is still loaded.")
+                self.refresh_policy()
             elif op == "start":
                 width = number(data, "width", 8, SIDE)
                 height = number(data, "height", 8, SIDE)
@@ -175,7 +175,7 @@ class Table:
                 if game and game.revision != data.get("revision"):
                     raise Problem("The board changed. Sync the game before starting a new one.")
                 # Build a replacement first so an unsuccessful start preserves the current duel.
-                self.policy.refresh()
+                self.refresh_policy()
                 new = Game()
                 try:
                     new.act(self.policy, dict(op="start", width=width, height=height, plague=data["plague"], watch=watch,

@@ -7,9 +7,9 @@
   <meta name="referrer" content="no-referrer">
   <title>Strategio · AI matches</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css?v=4.7">
+  <link rel="stylesheet" href="/style.css?v=4.7-selfplay">
   <script defer src="/board.js"></script>
-  <script defer src="/app.js?v=4.7"></script>
+  <script defer src="/app.js?v=4.7-selfplay"></script>
 </head>
 <body>
 <main>
@@ -20,21 +20,21 @@
 </header>
 <section class="panel unlock" id="locked">
   <h1 id="gateTitle">Connecting…</h1>
-  <p id="gateText">Loading the saved champion.</p>
+  <p id="gateText">Loading the saved policy.</p>
   <form hidden id="unlock"><label for="key">Private game key</label>
     <input id="key" type="password" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Paste key or full link">
     <button class="gold">Connect</button></form>
 </section>
 <section id="lobby" hidden>
-  <div class="panel champion">
+  <div class="panel policy">
     <div class="hero"><canvas id="art" aria-hidden="true"></canvas></div>
-    <div class="overline"><span data-icon="crown"></span> Loaded champion</div>
+    <div class="overline"><span data-icon="layers"></span> Loaded policy</div>
     <h1>Crimson</h1>
-    <div id="model">Head-to-head challenges</div>
+    <div id="model">AlphaZero self-play</div>
     <button id="refresh" data-icon="sync">Refresh policy</button>
     <div class="modelStats">
       <div><strong id="trained">—</strong><small>Training games</small></div>
-      <div><strong id="championStep">—</strong><small>Champion step</small></div>
+      <div><strong id="policyStep">—</strong><small>Policy step</small></div>
     </div>
   </div>
   <div class="panel setup">
@@ -68,7 +68,7 @@
   </div>
   <div class="panel training">
     <div class="row apart"><h2>Self-play</h2><small id="status">Connecting</small></div>
-    <div class="numbers"><div><b id="games">—</b><small>Games</small></div><div><b id="speed">—</b><small>Moves / sec</small></div>
+    <div class="numbers"><div><b id="games">—</b><small>Total games</small></div><div><b id="speed">—</b><small>Moves / sec</small></div>
       <div><b id="ratio">—</b><small>Plague on</small></div></div>
     <div class="bar"><span id="bar"></span></div>
     <small id="fresh" role="status"></small>

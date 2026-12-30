@@ -24,13 +24,13 @@ h2{font-size:26px;letter-spacing:-.6px}
 small,.muted,label {color:var(--muted); font-size:13px;font-weight:450}
 .overline{display:flex;align-items:center;gap:8px;letter-spacing:1.7px;font-size:11px;font-weight:700;text-transform:uppercase}
 .panel,dialog{background:linear-gradient(150deg,#142c45,#102137);border:1px solid var(--edge); border-radius:20px; box-shadow:0 12px 30px #03081624;padding:24px;min-width:0}
-#lobby{display:grid;grid-template-columns:1fr 1fr;grid-template-areas:'champ setup' 'train setup';gap:18px}
-.champion{grid-area:champ;position:relative; isolation:isolate; overflow:hidden; background:radial-gradient(ellipse at 90% 30%,#34506c,#152940 63%,#12243c);border-color:#9b8059}
+#lobby{display:grid;grid-template-columns:1fr 1fr;grid-template-areas:'policy setup' 'train setup';gap:18px}
+.policy{grid-area:policy;position:relative; isolation:isolate; overflow:hidden; background:radial-gradient(ellipse at 90% 30%,#34506c,#152940 63%,#12243c);border-color:#9b8059}
 .hero{position:absolute;width:60%;height:100%;top:0;right:0;z-index:-1;pointer-events:none;mask-image:linear-gradient(90deg,transparent 0%,black 32%)}
 .hero:after{content:'';position:absolute;inset:0;background:linear-gradient(transparent 46%,#14253c 80%)}
 #art{position:absolute;width:103%;aspect-ratio:1;right:-13%;top:-11%;transform:rotateX(53deg) rotateZ(-41deg);box-shadow:-4px 6px #b3854e,-8px 11px #071525,-14px 22px 22px #000b;border-radius:10px;filter:saturate(1.14)}
-.champion .overline{color:var(--gold);margin-bottom:8px}
-.champion h1{text-shadow:0 3px 12px #0e162a}
+.policy .overline{color:var(--gold);margin-bottom:8px}
+.policy h1{text-shadow:0 3px 12px #0e162a}
 #model{color:var(--muted);font-size:14px;margin:6px 0 15px}
 #refresh{min-height:40px;padding:0 12px;color:var(--gold);background:#14273edb;border-color:#516279;font-size:14px}
 #refresh.new{border-color:var(--gold);background:#29394a}
@@ -132,10 +132,10 @@ body.busy .gold{opacity:.6}
   main{width:min(510px,100%);padding:calc(10px + env(safe-area-inset-top)) 14px calc(22px + env(safe-area-inset-bottom))}
   header{margin-bottom:12px}
   .brand{font-size:33px}
-  #lobby{grid-template-columns:1fr;grid-template-areas:'champ' 'setup' 'train';gap:13px}
+  #lobby{grid-template-columns:1fr;grid-template-areas:'policy' 'setup' 'train';gap:13px}
   .panel{padding:17px;border-radius:17px}
-  .champion h1{font-size:36px}
-  .champion .overline{margin-bottom:4px;font-size:10px}
+  .policy h1{font-size:36px}
+  .policy .overline{margin-bottom:4px;font-size:10px}
   #model{margin:3px 0 10px;font-size:13px}
   #art{top:-13%}
   .modelStats{margin-top:12px;padding-top:10px}

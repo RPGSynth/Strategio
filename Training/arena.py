@@ -25,12 +25,8 @@ def _turn(workers, inference):
     # One root evaluation followed by a fixed number of tree simulations.
     for step in range(first.sims + 1):
         for i, worker in enumerate(workers):
-            worker.expect(b'S' if step else b'D' if worker.evaluation else b'R')
+            worker.expect(b'S' if step else b'R')
             if not step:
-                # Skips and repeated turns make the actual seat essential.
-                # A root's evaluator stays fixed throughout its entire tree.
-                if worker.evaluation:
-                    inference.set_roots(worker.out[:, k].copy())
                 roots[i*n:(i+1)*n] = worker.obs
             worker.out[:, :k+2] = inference.predict(worker.obs)
             # While we serve the other half, this process searches its next leaf.
@@ -48,12 +44,11 @@ def _turn(workers, inference):
 
 
 class Arena:
-    def __init__(self, args, seed, evaluation=False):
+    def __init__(self, args, seed):
         if args.sims < 1:
             raise ValueError("Every move needs at least one tree simulation.")
         self.batch = args.actors
         self.k = args.candidates
-        self.evaluation = evaluation
         self.sims = args.sims
         self.size = row_bytes(args)
         length = self.batch * (self.size + (self.k + INFO_SIZE) * 4)
@@ -66,7 +61,7 @@ class Arena:
         self.out = np.ndarray((self.batch, self.k + INFO_SIZE), np.float32, buffer=self.memory,
                               offset=self.batch * self.size)
         command = ["dotnet", str(WORKER), str(path), self.batch, args.min_side, args.max_side,
-                   self.k, self.sims, seed, args.threads, args.plague_rate, "duel" if evaluation else "play"]
+                   self.k, self.sims, seed, args.threads, args.plague_rate]
         if getattr(args, "square_only", False):
             command.append("--square-only")
         self.child = subprocess.Popen(list(map(str, command)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,

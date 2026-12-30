@@ -14,226 +14,137 @@ import torch
 from arena import INFO_SIZE, Arena, row_bytes, sample_board
 from monitor import _Run
 from network import CHECKPOINT_VERSION, Inference, Network
-from championship import MatchPredictions, benchmark, score_series
-from train import CudaUpdate, EVAL_RULES, Replay, arguments, challenge, train, update
+from train import CudaUpdate, GAME_RULES, Replay, arguments, train, update
 
 
 class Tests(unittest.TestCase):
-    def test_search_is_mandatory(self):
-        for flag, value in (("--sims", "0"), ("--sims", "-1"), ("--search-every", "12")):
-            with self.subTest(flag=flag, value=value), patch("sys.argv", ["train.py", flag, value]):
+    def test_cli_requires_search_and_continuous_self_play(self):
+        for flags in (("--sims", "0"), ("--sims", "-1"), ("--search-every", "12"),
+                      ("--eval-every", "5"), ("--eval-seed", "42"), ("--evaluate",)):
+            with self.subTest(flags=flags), patch("sys.argv", ["train.py", *flags]):
                 with patch("sys.stderr", new_callable=StringIO), self.assertRaises(SystemExit) as exc:
                     arguments()
                 self.assertEqual(exc.exception.code, 2)
         with patch("sys.argv", ["train.py", "--sims", "1"]):
             self.assertEqual(arguments().sims, 1)
 
-    def test_resume_mixed_search_checkpoint(self):
+    def test_resume_uses_latest_learner_for_both_seats_after_each_update(self):
         with TemporaryDirectory() as folder:
             argv = ["train.py", "--run", folder, "--resume", "--cpu", "--threads", "1", "--port", "0",
-                    "--actors", "2", "--games", "12", "--batch", "8", "--replay", "16",
-                    "--candidates", "4", "--max-side", "8", "--sims", "2", "--eval-every", "5"]
+                    "--actors", "2", "--games", "14", "--batch", "4", "--replay", "16",
+                    "--candidates", "4", "--max-side", "8", "--sims", "2", "--log-every", "1"]
             with patch("sys.argv", argv):
                 a = arguments()
+            torch.manual_seed(55)
             model = Network(a.max_side, a.candidates)
             opt = torch.optim.AdamW(model.parameters(), lr=a.lr)
             old = dict(step=10, updates=2, games=10, moves=240, searched_moves=20, labelled_games=8,
                        nodes=280, plague_games=5, classic_games=5, seat0_wins=5, seat1_wins=4,
                        plague_wins=1, ties=0)
-            metrics = dict(best_step=5, eval_step=10, eval_kind="head_to_head", eval_rules=EVAL_RULES)
-            # Distinct weights expose accidental use of the learner for self-play.
-            with torch.no_grad():
-                model.stem.bias.fill_(1)
-                torch.save(dict(version=3, model=model.state_dict(), counts=dict(step=5)),
-                           a.run / "best.pt")
-                model.stem.bias.fill_(2)
-                torch.save(dict(version=3, model=model.state_dict(), optimizer=opt.state_dict(),
-                                counts=old, metrics=metrics, elapsed=4., config=dict(search_every=12)),
-                           a.run / "latest.pt")
+            metrics = dict(best_step=5, best_eval=.8, eval_step=10, eval_kind="head_to_head",
+                           eval_rules=GAME_RULES, eval_opponent=5, eval_win=.4)
+            log = a.run / "metrics.jsonl"
+            history = dict(old, **metrics, game_rules=GAME_RULES, search_every=12)
+            log.write_text(json.dumps(history) + "\n")
+            stale = a.run / "best.pt"
+            stale.write_bytes(b"obsolete file must never be loaded")
+            torch.save(dict(version=3, model=model.state_dict(), optimizer=opt.state_dict(),
+                            counts=old, metrics=metrics, elapsed=4., config=dict(search_every=12, eval_every=5)),
+                       a.run / "latest.pt")
 
-            playing_weights = []
+            # Alternate seats on two boards. Both games end on decision two,
+            # so the first optimizer update must inform decision three.
+            roots = np.zeros((2, row_bytes(a)), np.uint8)
+            actions = roots[:, 384:384 + 64*a.candidates].view(np.int16).reshape(2, a.candidates, 32)
+            actions[:, :2, 5] = 1
+            actions[:, 1, 6] = 1
+            roots[:, 384 + 64*a.candidates::12] = 1
+            predictions = []
+            players = []
 
             def turn(inference):
-                playing_weights.append(inference.model.stem.bias[0].item())
-                self.assertLessEqual(len(playing_weights), 2)
+                if not players:
+                    torch.testing.assert_close(inference.model.state_dict(), model.state_dict())
+                players.append(inference.model)
+                predictions.append(inference.predict(roots).copy())
+                self.assertLessEqual(len(predictions), 4)
                 info = np.zeros((2, INFO_SIZE), np.float32)
                 info[:, 3:5] = 8
                 info[:, 11:13] = [3, 1]
-                if len(playing_weights) == 2:
+                if len(predictions) % 2:
+                    info[:, 0] = [0, 1]
+                else:
+                    info[:, 0] = [1, 0]
                     info[:, 1] = [1, 2]
-                return np.zeros((2, row_bytes(a)), np.uint8), np.eye(4, dtype=np.float32)[:2], info
+                return roots, np.eye(4, dtype=np.float32)[:2], info
 
-            with patch("train.signal.signal"), patch("train.Arena") as arena, patch("train.benchmark") as duel:
+            with (patch("train.signal.signal"), patch("train.Arena") as arena,
+                  patch("train.update", wraps=update) as learn):
                 arena.return_value.__enter__.return_value.turn.side_effect = turn
-                duel.return_value = dict(eval_wins=1, eval_losses=1, eval_ties=0, eval_plague_losses=0)
                 train(a)
-            self.assertEqual(playing_weights, [1., 1.])
-            duel.assert_called_once()
-            self.assertEqual(duel.call_args.args[1].model.stem.bias[0].item(), 2.)
-            row = json.loads((a.run / "metrics.jsonl").read_text().splitlines()[-1])
-            self.assertEqual(row["training_mode"], "alphago_zero")
-            self.assertEqual(row["search_every"], 1)
-            self.assertEqual(row["self_play_step"], 5)
-            self.assertEqual(row["replay"], 4)
+            self.assertEqual(learn.call_count, 3)
+            self.assertTrue(all(player is players[0] for player in players))
+            self.assertTrue(all(call.args[0] is players[0] for call in learn.call_args_list))
+            np.testing.assert_array_equal(predictions[0], predictions[1])
+            for before, after in zip(predictions[1:], predictions[2:]):
+                self.assertTrue((np.abs(after - before).max(axis=1) > 1e-6).all())
+
+            past, *rows = [json.loads(line) for line in log.read_text().splitlines()]
+            self.assertEqual(past, history)
+            self.assertEqual(stale.read_bytes(), b"obsolete file must never be loaded")
             saved = torch.load(a.run / "latest.pt", map_location="cpu", weights_only=True)
-            for key, delta in (("moves", 4), ("searched_moves", 4), ("games", 2), ("labelled_games", 2)):
-                self.assertEqual(row[key], old[key] + delta)
-                self.assertEqual(saved["counts"][key], row[key])
+            self.assertEqual(saved["version"], CHECKPOINT_VERSION)
+            for record in [*rows, saved["metrics"], saved["config"]]:
+                self.assertFalse(any(key.startswith(("eval_", "best_")) for key in record))
+            for row in rows:
+                self.assertEqual(row["training_mode"], "alphazero")
+                self.assertEqual(row["search_every"], 1)
+                self.assertEqual(row["self_play_step"], row["step"])
+                self.assertLessEqual(row["saved_step"], row["step"])
+            final = rows[-1]
+            self.assertEqual(final["saved_step"], saved["counts"]["step"])
+            self.assertEqual(final["replay"], 8)
+            for key, delta in (("step", 4), ("updates", 3), ("moves", 8), ("searched_moves", 8),
+                               ("games", 4), ("labelled_games", 4), ("seat0_wins", 2), ("seat1_wins", 2),
+                               ("plague_games", 0), ("classic_games", 4), ("plague_wins", 0)):
+                self.assertEqual(final[key], old[key] + delta)
+                self.assertEqual(saved["counts"][key], final[key])
 
     def test_outcomes_after_rule_change(self):
         with TemporaryDirectory() as folder:
             log = Path(folder) / "metrics.jsonl"
             run = _Run(folder)
             rows = [
-                dict(step=10, eval_rules=EVAL_RULES - 1, eval_win=.99, plague_games=100, plague_wins=10),
-                dict(step=10, game_rules=EVAL_RULES, plague_games=100, plague_wins=10),
-                dict(step=20, game_rules=EVAL_RULES, plague_games=105, plague_wins=14),
+                dict(step=10, game_rules=GAME_RULES - 1, plague_games=100, plague_wins=10),
+                dict(step=10, game_rules=GAME_RULES, plague_games=100, plague_wins=10),
+                dict(step=20, game_rules=GAME_RULES, plague_games=105, plague_wins=14),
             ]
             log.write_text("".join(json.dumps(r) + "\n" for r in rows))
             state = json.loads(run.snapshot())
             self.assertEqual(state["rows"], rows[1:])
-            self.assertIsNone(state["evaluation"])
             self.assertEqual(state["recent"]["plague_games"], 5)
             self.assertEqual(state["recent"]["plague_wins"], 4)
 
-    def test_dashboard_separates_search_modes_but_keeps_title_history(self):
+    def test_dashboard_starts_fresh_window_for_continuous_self_play(self):
         with TemporaryDirectory() as folder:
             log = Path(folder) / "metrics.jsonl"
             run = _Run(folder)
-            common = dict(game_rules=EVAL_RULES, eval_kind="head_to_head", eval_games=256,
-                          eval_step=40, eval_opponent=30, best_step=40)
+            old = dict(game_rules=GAME_RULES, eval_kind="head_to_head", eval_games=256,
+                       eval_step=40, eval_opponent=30, best_step=40)
+            current = dict(game_rules=GAME_RULES, training_mode="alphazero", search_every=1)
             rows = [
-                dict(common, step=40, search_every=12, moves=800, searched_moves=70),
-                dict(common, step=45, search_every=1, moves=900, searched_moves=170),
-                dict(common, step=45, search_every=1, training_mode="alphago_zero", moves=900, searched_moves=170),
-                dict(common, step=50, search_every=1, training_mode="alphago_zero", moves=1000, searched_moves=270),
+                dict(old, step=40, search_every=12, moves=800, searched_moves=70),
+                dict(old, step=45, search_every=1, training_mode="alphago_zero", moves=900, searched_moves=170),
+                dict(current, step=45, moves=900, searched_moves=170),
+                dict(current, step=50, moves=1000, searched_moves=270),
             ]
             log.write_text("".join(json.dumps(r) + "\n" for r in rows))
             state = json.loads(run.snapshot())
             self.assertEqual(state["rows"], rows[2:])
             self.assertEqual(state["recent"]["searched_moves"], 100)
             self.assertEqual(state["recent"]["moves"], 100)
-            self.assertEqual([r["step"] for r in state["challenges"]], [40])
-
-    def test_championship(self):
-        with TemporaryDirectory() as folder:
-            a = Namespace(run=Path(folder), eval_seed=71)
-            champion = a.run / "best.pt"
-            latest = a.run / "latest.pt"
-            counts = dict(step=10, updates=5)
-            metrics = dict(best_eval=1., best_step=5, eval_win=1., eval_step=5, entropy=2.)
-            previous = dict(version=CHECKPOINT_VERSION, counts=dict(step=5, updates=2),
-                            metrics=metrics.copy(), model={"weight": torch.tensor([1.])})
-            torch.save(previous, champion)
-            original = champion.read_bytes()
-
-            def save():
-                torch.save(dict(version=CHECKPOINT_VERSION, counts=counts, metrics=metrics,
-                                model={"weight": torch.tensor([2.])}), latest)
-
-            with patch("train.benchmark") as evaluate:
-                # The old 100% baseline does not carry over to the championship.
-                evaluate.return_value = dict(eval_win=.5, eval_wins=1, eval_losses=1,
-                                             eval_ties=0, eval_plague_losses=2, eval_games=4)
-                challenge(a, None, counts, metrics, save)
-                self.assertEqual(evaluate.call_args.args[2]["model"]["weight"].item(), 1.)
-                self.assertNotIn("best_eval", metrics)
-                self.assertEqual(metrics["entropy"], 2.)
-                self.assertFalse(metrics["eval_promoted"])
-                self.assertEqual(champion.read_bytes(), original)
-                challenge(a, None, counts, metrics, save)
-                evaluate.assert_called_once()  # a resume does not reroll a tied challenge
-
-                counts.update(step=11, updates=6)
-                evaluate.return_value.update(eval_win=0., eval_wins=0, eval_losses=2)
-                challenge(a, None, counts, metrics, save)
-                self.assertEqual(champion.read_bytes(), original)
-                self.assertEqual(metrics["best_step"], 5)
-
-                counts.update(step=12, updates=7)
-                evaluate.return_value.update(eval_win=1., eval_wins=2, eval_losses=0)
-                challenge(a, None, counts, metrics, save)
-                self.assertTrue(metrics["eval_promoted"])
-                self.assertEqual(metrics["best_step"], 12)
-                self.assertEqual(champion.read_bytes(), latest.read_bytes())
-                challenge(a, None, counts, metrics, save)
-                self.assertEqual(evaluate.call_count, 3)
-                counts.update(step=13, updates=8)
-                evaluate.return_value.update(eval_win=None, eval_wins=0, eval_losses=0,
-                                             eval_plague_losses=4)
-                challenge(a, None, counts, metrics, save)
-                self.assertEqual(evaluate.call_args.args[2]["counts"]["step"], 12)
-                self.assertEqual(metrics["best_step"], 12)
-                self.assertFalse(metrics["eval_promoted"])
-                self.assertEqual(len({call.args[3] for call in evaluate.call_args_list}), 4)
-
-    def test_first_champion(self):
-        with TemporaryDirectory() as folder:
-            a = Namespace(run=Path(folder))
-            counts, metrics = dict(step=0, updates=0), {}
-            latest = a.run / "latest.pt"
-            path = a.run / "best.pt"
-            with patch("train.benchmark") as evaluate:
-                challenge(a, None, counts, metrics, lambda: self.fail("Saved untrained model"))
-                self.assertFalse(path.exists())
-                counts.update(step=20, updates=2)
-                challenge(a, None, counts, metrics, lambda: torch.save(counts, latest))
-                self.assertEqual(torch.load(path, weights_only=True), counts)
-                self.assertNotIn("eval_win", metrics)
-                self.assertEqual(metrics["best_step"], 20)
-                evaluate.assert_not_called()
-
-    def test_challenge_scoring(self):
-        modes = np.repeat([True, False, True, False], 2)
-        result = score_series(np.array([1, 2, 1, 1, 4, 4, 3, 3]), modes)
-        self.assertEqual(result["eval_wins"], 3)
-        self.assertEqual(result["eval_losses"], 1)
-        self.assertEqual(result["eval_win"], .75)
-        self.assertEqual(result["eval_ties"], 2)
-        self.assertEqual(result["eval_plague_losses"], 2)
-        self.assertEqual(result["eval_plague"], 1.)
-        self.assertEqual(result["eval_classic"], .5)
-        self.assertIsNone(score_series(np.array([3, 4]), modes[:2])["eval_win"])
-        with self.assertRaises(ValueError):
-            score_series(np.array([0, 1]), modes[:2])
-        with self.assertRaises(ValueError):
-            score_series(np.array([1, 1]), np.array([True, False]))
-
-    def test_pair_routing(self):
-        a = Namespace(actors=6, max_side=8, candidates=4)
-        class Net:
-            def __init__(self, value):
-                self.inputs = np.empty((2, row_bytes(a)), np.uint8)
-                self.value = value
-
-            def predict(self, obs):
-                self.last_batch = obs.copy()
-                return np.full((2, 6), self.value, np.float32)
-
-        match = MatchPredictions(a, Net(1), Net(2))
-        obs = np.zeros((6, row_bytes(a)), np.uint8)
-        # Repeated seats, unequal groups, partial chunks, parked games.
-        match.set_roots(np.array([0, 0, 1, 0, -1, 1]))
-        np.testing.assert_array_equal(match.predict(obs)[:, 0], [1, 2, 2, 2, 0, 1])
-        match.set_roots(np.array([0, 1, 0, 1, -1, 0]))
-        np.testing.assert_array_equal(match.predict(obs)[:, 0], [1, 1, 1, 1, 0, 2])
-
-    def test_identical_models_tie_on_paired_deals(self):
-        a = Namespace(actors=16, max_side=10, min_side=8, sims=4, candidates=12, threads=2, plague_rate=.5)
-        torch.set_num_threads(1)
-        torch.manual_seed(55)
-        model = Network(a.max_side, a.candidates)
-        net = Inference(model, 8, row_bytes(a), torch.device("cpu"), False)
-        incumbent = dict(model=deepcopy(model.state_dict()), counts=dict(step=17))
-        result = benchmark(a, net, incumbent, 1221)
-        self.assertEqual(result["eval_wins"], result["eval_losses"])
-        self.assertEqual(result["eval_plague_games"], 8)
-        self.assertEqual(result["eval_classic_games"], 8)
-        self.assertEqual(result["eval_opponent"], 17)
-        self.assertEqual(result["eval_sims"], a.sims)
-        for key, tensor in model.state_dict().items():
-            self.assertTrue(torch.equal(incumbent["model"][key], tensor))
-
+            for key in ("series", "challenges", "evaluation"):
+                self.assertNotIn(key, state)
 
     def test_rewards(self):
         a = Namespace(actors=4, candidates=4, max_side=8, replay=128)

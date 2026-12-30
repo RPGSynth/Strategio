@@ -1,11 +1,11 @@
 param(
-    [ValidateSet('Train','Stop','Status','Monitor','Evaluate')][string]$Mode = 'Train',
+    [ValidateSet('Train','Stop','Status','Monitor')][string]$Mode = 'Train',
     [string]$Python = 'python',
     [string]$Run = (Join-Path $PSScriptRoot 'runs\duels'),
     [int]$Games = 1000000, [int]$Minutes = 120,
     [int]$Actors = 512, [int]$Threads = 12, [ValidateRange(1,512)][int]$Sims = 16,
     [int]$Seed = 3419,
-    [int]$EvalEvery = 1000, [int]$SaveEvery = 500, [int]$LogEvery = 50,
+    [int]$SaveEvery = 500, [int]$LogEvery = 50,
     [switch]$Pipeline, [switch]$SquareOnly,
     [int]$MinSide = 8, [int]$MaxSide = 20, [int]$Port = 8756,
     [switch]$Background
@@ -38,7 +38,7 @@ if ($Mode -eq 'Train' -and (Test-Path -LiteralPath (Join-Path $Run 'pid'))) {
         return
     }
 }
-# Resume and manual challenges should use the board distribution of this run.
+# Resume with the saved board distribution unless explicitly overridden.
 $config = Join-Path $Run 'config.json'
 if ((Test-Path -LiteralPath $checkpoint) -and (Test-Path -LiteralPath $config)) {
     $saved = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
@@ -50,12 +50,11 @@ if ((Test-Path -LiteralPath $checkpoint) -and (Test-Path -LiteralPath $config)) 
 if ($LASTEXITCODE) { throw 'Failed to build the simulation worker.' }
 $arguments = @('-u','train.py','--run',$Run,'--games',$Games,'--minutes',$Minutes,'--actors',$Actors,
                '--sims',$Sims,'--threads',$Threads,'--min-side',$MinSide,'--max-side',$MaxSide,
-               '--port',$Port,'--seed',$Seed,'--eval-every',$EvalEvery,
+               '--port',$Port,'--seed',$Seed,
                '--save-every',$SaveEvery,'--log-every',$LogEvery)
 if ($Pipeline) { $arguments += '--pipeline' }
 if ($SquareOnly) { $arguments += '--square-only' }
-if ($Mode -eq 'Evaluate') { $arguments += '--evaluate' }
-elseif (Test-Path -LiteralPath $checkpoint) { $arguments += '--resume' }
+if (Test-Path -LiteralPath $checkpoint) { $arguments += '--resume' }
 if ($Background) {
     if ($Mode -ne 'Train') { throw 'Only training can run in the background.' }
     New-Item -ItemType Directory -Force -Path $Run | Out-Null

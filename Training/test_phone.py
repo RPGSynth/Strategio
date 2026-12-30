@@ -22,14 +22,13 @@ class TunnelTests(unittest.TestCase):
 
 
 class PhoneTests(unittest.TestCase):
-    def publish(self, step, credit=.5):
+    def publish(self, step):
         # Match the trainer's observation width and 24-candidate checkpoint.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(step)
             model = Network(SIDE, CANDIDATES)
             torch.save(dict(version=CHECKPOINT_VERSION, counts=dict(step=step, games=step * 10),
-                            metrics=dict(eval_win=credit, eval_games=32), model=model.state_dict()),
-                       self.run / "best.pt")
+                            model=model.state_dict()), self.run / "latest.pt")
 
     def setUp(self):
         folder = TemporaryDirectory()
@@ -188,26 +187,41 @@ class PhoneTests(unittest.TestCase):
         self.assertEqual(refreshed["policy"]["step"], 50)
         self.assertEqual(refreshed["revision"], moved["revision"])
         self.assertEqual(refreshed["state"], moved["state"])
-        self.publish(40)
+        # A failed load must leave both the active model and game intact.
+        torch.save(dict(version=-1), self.run / "latest.pt")
         self.call("refresh", expected=409)
+        self.call("start", expected=409, width=8, height=8, plague=False, revision=moved["revision"])
         self.assertEqual(self.call("status"), refreshed)
         advanced = self.call("move", slot=0, kind=3, transform=0, x=0, y=0, revision=moved["revision"])
         self.assertEqual(advanced["state"]["policyStep"], 50)
 
-    def test_champion_step_drives_refresh_and_new_watch_matches(self):
+    def test_latest_policy_drives_refresh_and_new_watch_matches(self):
         first = self.call("start", width=8, height=8, plague=True, watch=True)
-        self.publish(30, credit=None)
+        self.publish(30)
+        metrics = dict(step=32, saved_step=30, training_mode="alphazero", games=320)
+        (self.run / "metrics.jsonl").write_text(json.dumps(metrics) + "\n", encoding="utf-8")
+        summary = self.call("summary")
+        self.assertEqual(summary["policy"], dict(step=20, games=200))
+        for key, value in metrics.items():
+            self.assertEqual(summary["training"][key], value)
         refreshed = self.call("refresh")
         self.assertEqual(refreshed["revision"], first["revision"])
         self.assertEqual(refreshed["state"], first["state"])
-        self.assertEqual(refreshed["policy"]["step"], 30)
-        self.assertEqual(refreshed["policy"]["games"], 300)
+        self.assertEqual(refreshed["policy"], dict(step=30, games=300))
         played = self.call("next", revision=first["revision"])
         self.assertEqual(played["state"]["policyStep"], 30)
         self.publish(40)
         next_game = self.call("start", width=8, height=8, plague=False, watch=True, revision=played["revision"])
         self.assertEqual(next_game["policy"]["step"], 40)
         self.assertEqual(next_game["state"]["policyStep"], 40)
+
+    def test_new_training_run_can_restart_from_a_lower_step(self):
+        self.publish(5)
+        self.assertEqual(self.call("refresh")["policy"], dict(step=5, games=50))
+        self.publish(1)
+        started = self.call("start", width=30, height=30, plague=True, watch=True)
+        self.assertEqual(started["policy"], dict(step=1, games=10))
+        self.assertEqual(started["state"]["policyStep"], 1)
 
 
 if __name__ == "__main__":

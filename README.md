@@ -112,9 +112,9 @@ Fractions count exactly for ranking, with up to two decimals shown on screen. Th
 
 ## Train an AI
 
-[Run the 1v1 trainer](Training/README.md) for AlphaGo Zero–style self-play on randomized boards with and without the Plague. Both seats see scores and territory for free. The AI searches every decision with 16 simulations by default. The champion plays both sides while a separate network learns from the games. The local dashboard shows a sampled match, learning curves and head-to-head results. A challenger that wins more games than the champion becomes the new opponent available on the phone.
+[Run the 1v1 trainer](Training/README.md) for continuous AlphaZero self-play on randomized boards with and without the Plague. One network plays both sides, sees scores and territory for free, and searches every decision with 16 simulations by default. It learns from completed games and uses each update on the next batch of moves. The local dashboard shows a sampled match, learning curves and the current and saved training steps.
 
-[Watch AI vs AI or challenge the best saved policy on your phone](Training/README.md#watch-or-play-the-best-policy-on-a-phone). The dashboard supports 1v1 boards from 8 × 8 to 30 × 30, optional Plague play, touch previews and midgame policy refresh.
+[Watch AI vs AI or play the latest saved policy on your phone](Training/README.md#watch-or-play-the-latest-policy-on-a-phone). The dashboard supports 1v1 boards from 8 × 8 to 30 × 30, optional Plague play, touch previews and midgame policy refresh.
 
 ## Build on Windows
 
@@ -133,7 +133,7 @@ To create the self-contained Windows x64 build, run the following command.
 
 The player and notices are under **Builds/Strategio**. To verify rendering without starting a game, run the player with `--preview` followed by an output folder. This generates screenshots with a fixed seed and exercises window resizing. The checks project plays through 180 configurations across both modes, 200 minimum-board Plague games, 40 attempts at the original forced draw, 101 crowded games, and focused scoring, siege, shield, preview and input checks.
 
-To simulate the Plague, run `dotnet run -c Release --project Checks -- --plague --holdout`. One bot always builds. The other passes on 10% of eligible turns. Both pick a random starting square and scan for a legal placement. For a tactical comparison use `--geometry --holdout` or the [AI self-play measurement](Training/README.md#checkpoints-and-championship-matches).
+To simulate the Plague, run `dotnet run -c Release --project Checks -- --plague --holdout`. One bot always builds. The other passes on 10% of eligible turns. Both pick a random starting square and scan for a legal placement. For a tactical comparison use `--geometry --holdout` or the [AI self-play measurement](Training/README.md#checkpoints-and-plague-measurements).
 
 To compare opening positions in classic mode with the same simple bot, run `dotnet run -c Release --project Checks -- --balance`. Add `--holdout` for a second set of 1,024 seeds per configuration or `--compare` to compare match lengths. Bots sample placements and affordable sieges for their current shape, maximizing the immediate lead. They have access to full board scores and do not plan ahead. Shared wins count fractionally. Treat these numbers as a diagnostic alongside human playtesting.
 

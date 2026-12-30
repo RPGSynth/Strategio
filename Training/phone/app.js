@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const icons = {
   play:"M6 4l13 8L6 20z",
   pause:"M6 4h3v16H6z M15 4h3v16h-3z",
-  crown:"M3 6l5 4 4-7 4 7 5-4-2 12H5z M6 21h12",
+  layers:"M2 7l10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
   arrow:"M3 12h17m-7-7 7 7-7 7",
   back:"M20 12H4m7-7-7 7 7 7",
   sync:"M20 7a9 9 0 0 0-15 0L3 10m0-6v6h6M4 17a9 9 0 0 0 15 0l2-3m0 6v-6h-6",
@@ -69,9 +69,9 @@ function dialog(title, html, label="Got it", confirm=null) {
 }
 $("close").onclick=$("decline").onclick=()=>$("modal").close();
 $("help").onclick=()=>dialog("How to play",
-  "<p><strong>Watch AI vs AI.</strong> Azure and Crimson both use the loaded champion. Each AI runs 16 search simulations per turn. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
-  "<p><strong>Head-to-head selection.</strong> A challenger takes the title only if it wins more games than it loses against the champion. Shared victories and Plague wins count for neither side. The champion keeps the title if the series is tied.</p>"+
-  "<p><strong>Refresh policy.</strong> The champion card shows the training step and the number of games completed by that step. New matches load the latest champion automatically. Tap Refresh policy during a match to update the next AI move without resetting the board.</p>"+
+  "<p><strong>Watch AI vs AI.</strong> Azure and Crimson share one policy. Each AI runs 16 search simulations per turn. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
+  "<p><strong>AlphaZero self-play.</strong> The AI learns continuously by playing against itself. The loaded policy shows its training step and game count when saved. The self-play panel shows the training run’s latest totals.</p>"+
+  "<p><strong>Refresh policy.</strong> New games load the latest saved policy automatically. Tap Refresh policy during a match to use it from the next move and keep the board as it is.</p>"+
   "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Tap again to adjust. Cancel clears the preview for free. Confirming spends the shape and makes the move final.</p>"+
   "<p><strong>Large boards.</strong> Tap Zoom to enlarge your preview or the latest move. Drag to pan, then tap Fit to see the whole board.</p>"+
   "<p><strong>Deal size.</strong> Each player gets one shape per round. There is one round for every six board squares, or eight with the Plague. The deal splits leftover squares evenly by enlarging some shapes. If the board has an odd number of squares, one stays unallocated. Skips, tactics and tight spaces can leave more squares open.</p>"+
@@ -102,20 +102,21 @@ async function post(op, params={}) {
 }
 function stats(data) {
   policy=data.policy;
-  const stats=data.training;
+  const stats=data.training||{};
   byId("version","Crimson · Step "+fmt(policy.step));
   byId("trained",fmt(policy.games));
-  byId("championStep",fmt(policy.step));
+  byId("policyStep",fmt(policy.step));
   const live=stats.status==="running" && Date.now()-Date.parse(stats.utc)<95000;
   byId("status",live?"Training live":stats.status==="complete"?"Training complete":"Offline");
   $("status").classList.toggle("live",live);
-  byId("games",fmt(stats.games || 0));
-  byId("speed",live?fmt(Math.round(stats.moves_s)):"—");
-  const ratio=stats.games?stats.plague_games/stats.games:0;
-  byId("ratio",Math.round(ratio*100)+"%");
+  byId("games",Number.isFinite(stats.games)?fmt(stats.games):"—");
+  byId("speed",live && Number.isFinite(stats.moves_s)?fmt(Math.round(stats.moves_s)):"—");
+  const hasRatio=stats.games>0 && Number.isFinite(stats.plague_games);
+  const ratio=hasRatio?stats.plague_games/stats.games:0;
+  byId("ratio",hasRatio?Math.round(ratio*100)+"%":"—");
   $("bar").style.width=(ratio*100)+"%";
-  const fresh=(stats.best_step||0)>policy.step;
-  const notice=fresh?"New champion at step "+fmt(stats.best_step)+". Tap Refresh policy to load it.":"New games load the latest champion automatically.";
+  const fresh=Number.isFinite(stats.saved_step) && stats.saved_step>policy.step;
+  const notice=fresh?"Policy saved at step "+fmt(stats.saved_step)+". Tap Refresh policy to load it.":"New games load the latest saved policy automatically.";
   if($("fresh").textContent!==notice)byId("fresh",notice);
   $("fresh").classList.toggle("new",fresh);
   $("refresh").classList.toggle("new",fresh);
@@ -125,7 +126,6 @@ async function request(op, params={}, enter=false) {
   if(busy)return;
   busy=true;
   clearTimeout(timer);
-  const old=policy?.step;
   if(op!=="next")document.body.classList.add("busy");
   if(op==="move"||op==="start"||op==="endScout")byId("feedback","Crimson is thinking…");
   try{
@@ -146,7 +146,7 @@ async function request(op, params={}, enter=false) {
       return;
     }
     if(op==="refresh"){
-      toast(old===policy.step?"Latest champion already loaded.":"Loaded champion at step "+fmt(policy.step)+".");
+      toast("Loaded policy at step "+fmt(policy.step)+" after "+fmt(policy.games)+" games.");
       if(inGame && game) {if(changed)resetSelection();render()}
       else showLobby();
     }else if(game && (enter || inGame || op==="move" || op==="endScout")){

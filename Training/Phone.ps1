@@ -38,7 +38,7 @@ if ($Mode -eq 'Link') {
     return
 }
 if ($online) { Write-Output "Phone play is already running. Use -Mode Link."; return }
-if (!(Test-Path -LiteralPath (Join-Path $Run 'best.pt'))) { throw 'Train and benchmark a policy first.' }
+if (!(Test-Path -LiteralPath (Join-Path $Run 'latest.pt'))) { throw 'Wait for self-play to save its first policy.' }
 $exe = (Get-Command $Python -CommandType Application | Select-Object -First 1).Source
 & dotnet build (Join-Path $PSScriptRoot 'PhoneEngine\PhoneEngine.csproj') -c Release
 if ($LASTEXITCODE) { throw 'Game engine build failed.' }

@@ -37,7 +37,6 @@ class _Run:
         self.path = Path(path)
         self.lock = Lock()
         self.rows = deque(maxlen=200)
-        self.challenges = deque(maxlen=200)
         self.cursor = 0
         self.modified = None
         self.rules = None
@@ -48,7 +47,6 @@ class _Run:
             stat = os.fstat(f.fileno())
             if stat.st_size < self.cursor:
                 self.rows.clear()
-                self.challenges.clear()
                 self.cursor = 0
             # Bound work when attaching to a long-running experiment.
             f.seek(max(self.cursor, stat.st_size - 1024 * 1024))
@@ -65,26 +63,14 @@ class _Run:
                     continue
                 if isinstance(row, dict) and "step" in row:
                     # Checkpoints retain lifetime counters. Start a new window
-                    # when the self-play policy changes, even under the same
-                    # game rules. Paired championship results remain comparable.
-                    rules = row.get("game_rules", row.get("eval_rules"))
+                    # when the training mode changes, even under the same rules.
+                    rules = row.get("game_rules")
                     mode = (row.get("training_mode"), row.get("search_every", 1))
                     if rules != self.rules or mode != self.mode or (self.rows and row["step"] < self.rows[-1]["step"]):
                         self.rows.clear()
                         self.mode = mode
-                    if rules != self.rules:
-                        self.challenges.clear()
                         self.rules = rules
                     self.rows.append(row)
-                    # The trainer repeats the last result on each progress row.
-                    # Keep one point per paired challenge. Earlier benchmarks
-                    # used a different opponent and cannot be compared.
-                    if (row.get("eval_kind") == "head_to_head" and row.get("eval_games")
-                            and row.get("eval_step") is not None and row.get("eval_opponent") is not None):
-                        step = row["eval_step"]
-                        if not self.challenges or step != self.challenges[-1]["step"]:
-                            result = {k: v for k, v in row.items() if k.startswith("eval_")}
-                            self.challenges.append(dict(result, step=step, best_step=row.get("best_step")))
             self.modified = stat.st_mtime
 
     def snapshot(self):
@@ -104,9 +90,8 @@ class _Run:
                 for key in ("seat0_wins", "seat1_wins", "plague_wins", "ties", "classic_games", "plague_games",
                             "moves", "searched_moves", "games", "labelled_games"):
                     recent[key] = last.get(key, 0) - first.get(key, 0)
-            evaluation = self.challenges[-1].get("eval_win") if self.challenges else None
-            return json.dumps(dict(rows=list(self.rows), sample=sample, age=age, challenges=list(self.challenges),
-                                   evaluation=evaluation, recent=recent), separators=(",", ":")).encode()
+            return json.dumps(dict(rows=list(self.rows), sample=sample, age=age, recent=recent),
+                              separators=(",", ":")).encode()
 
 
 def start(run: Path, port: int = 8756):
@@ -202,13 +187,10 @@ svg{width:100%;display:block}
 .mode{flex-wrap:wrap;gap:6px;margin-bottom:12px}
 #search{color:var(--mint);font-weight:600}
 #coverage{margin-top:5px}
-.arena .row{flex-wrap:wrap}
-.arena .keys{margin:14px 0}
-#champion{color:var(--gold);font-weight:600}
-#decision{color:var(--gold);font-weight:600}
-#decision[data-promoted="true"]{color:var(--mint)}
-#pair{margin-top:9px}
-#eval{font-size:14px}
+.policy .row{flex-wrap:wrap;margin-bottom:16px}
+.policy .stats dd{font-size:clamp(18px,2vw,25px)}
+#save{color:var(--gold);font-weight:600}
+#save[data-current="true"]{color:var(--mint)}
 footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 @media(max-width:940px){.layout{grid-template-columns:1fr}main{max-width:640px}.board{height:min(75vw,480px);flex:none}
  .title .tag{font-size:11px;letter-spacing:1px}.stats div{padding:0 5px}}
@@ -232,18 +214,14 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 <div style="--tile:var(--black)"><dt><i class="gem"></i>Plague</dt><dd id="p">—</dd></div>
 </dl><div class="row sub"><span id="turn">Turn —</span><span id="seat">1 vs 1</span></div>
 </section>
-<section class="arena">
-<div class="row"><h2>Head-to-head</h2><span id="champion"></span></div>
-<div id="pair" class="small">Waiting for the first challenge</div>
-<div id="result" hidden>
-<dl class="keys">
-<div><dt>Challenger</dt><dd id="eval_wins">—</dd></div>
-<div><dt>Champion</dt><dd id="eval_losses">—</dd></div>
-<div><dt>Shared</dt><dd id="eval_ties">—</dd></div>
-<div title="Both AIs lost to the Plague"><dt>Plague</dt><dd id="eval_plague_losses">—</dd></div>
+<section class="policy">
+<div class="row"><h2 id="policy">Self-play policy</h2><span id="save"></span></div>
+<dl class="stats">
+<div><dt>Current step</dt><dd id="current_step">—</dd></div>
+<div><dt>Saved step</dt><dd id="saved_step">—</dd></div>
+<div><dt>Replay positions</dt><dd id="replay">—</dd></div>
 </dl>
-<div class="row"><span id="eval"></span><span id="decision"></span></div>
-</div>
+<div id="policy_note" class="sub">Waiting for trainer</div>
 </section></div>
 <div class="right">
 <section>
@@ -257,11 +235,11 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 <section class="trend">
 <div class="row"><h2>Training</h2>
 <select id="metric" aria-label="Metric history">
-<option value="eval_win">Challenger win rate</option><option value="best_step">Champion step</option>
 <option value="moves_s" selected>Moves / second</option><option value="games_s">Games / second</option>
 <option value="searched_moves_s">Searched moves / second</option><option value="updates_s">Updates / second</option>
 <option value="nodes_s">Nodes / second</option><option value="policy_loss">Policy loss</option>
-<option value="value_loss">Value loss</option><option value="entropy">Policy entropy</option></select></div>
+<option value="value_loss">Value loss</option><option value="entropy">Policy entropy</option>
+<option value="replay">Replay positions</option><option value="search_depth">Mean peak search depth</option></select></div>
 <div class="plot"><svg id="chart" viewBox="0 0 500 158" role="img" aria-label="Training metric history"></svg>
 <span id="noChart" class="empty">Waiting for metrics</span></div>
 <div class="row"><span id="loss">Recent updates</span><span id="readout"></span></div>
@@ -287,23 +265,28 @@ const set = (id,text) => { $(id).textContent = text; };
 const fmt = (n, digits=1) => Number.isFinite(n) ? n.toLocaleString("en-US",{maximumFractionDigits:digits}) : "—";
 const count = n => n >= 1e7 ? (n/1e6).toFixed(2)+"M" : fmt(n,0);
 const duration = n => [Math.floor(n/3600), Math.floor(n/60)%60, Math.floor(n)%60].map(x=>String(x).padStart(2,"0")).join(":");
-let rows=[], rates=[], challenges=[], sample=null;
+let rows=[], rates=[], sample=null;
 
-function showChallenge(last) {
-  const c=challenges.at(-1);
-  const champion=last?.eval_kind==="head_to_head" ? last.best_step : c?.best_step;
-  set("champion",Number.isFinite(champion)?"Current champion · Step "+fmt(champion):"");
-  $("result").hidden=!c;
-  if(!c){set("pair","Waiting for the first challenge");return}
-  set("pair","Challenger "+fmt(c.eval_step)+" vs champion "+fmt(c.eval_opponent)+" · "+fmt(c.eval_games)+" games with seats swapped");
-  for(const key of ["eval_wins","eval_losses","eval_ties","eval_plague_losses"])set(key,fmt(c[key]));
-  set("eval",Number.isFinite(c.eval_win) ? "Challenger won "+fmt(100*c.eval_win)+"% of decisive games" : "No decisive games");
-  set("decision",c.eval_promoted?"Challenger promoted":"Champion held");
-  $("decision").dataset.promoted=String(!!c.eval_promoted);
+function showPolicy(r,live) {
+  const continuous=r?.training_mode==="alphazero";
+  const step=continuous?(r.self_play_step??r.step):r?.step, saved=r?.saved_step;
+  const hasSave=Number.isFinite(saved), current=hasSave && saved===step;
+  set("method",continuous?"AlphaZero · Self-play":"Self-play");
+  set("policy",continuous && live?"Live policy":"Self-play policy");
+  set("current_step",fmt(step,0));
+  set("saved_step",fmt(saved,0));
+  set("replay",fmt(r?.replay,0));
+  $("save").dataset.current=String(current);
+  const gap=step-saved;
+  set("save",!continuous?"":!hasSave?"Awaiting first save":current?"Up to date":
+    fmt(gap)+(gap===1?" step since save":" steps since save"));
+  set("policy_note",!r?"Waiting for trainer":continuous?
+    "One network plays both sides. The phone loads the latest saved policy.":
+    "This log uses an earlier training mode.");
 }
 
 // Rate charts and averages start at this launch's first record, which
-// has zero moves per second. Championship history spans launches.
+// has zero moves per second.
 function currentRates(history) {
   let first=history.length-1;
   while(first>0) {
@@ -327,8 +310,8 @@ function gamesAverage() {
   const last=rates.at(-1), start=Math.max(last.elapsed-30,rates[0].elapsed);
   const seconds=last.elapsed-start;
   if(!(seconds>0))return "";
-  // Interpolate the count at the window boundary. Benchmark pauses and
-  // other long batches must carry their full weight in elapsed seconds.
+  // Interpolate the count at the window boundary so long batches carry
+  // their full weight in elapsed seconds.
   let i=1;
   while(i<rates.length-1 && rates[i].elapsed<start)i++;
   const a=rates[i-1], b=rates[i];
@@ -383,22 +366,21 @@ function showSample(s) {
   drawBoard();
 }
 function plot() {
-  const key=$("metric").value, percent=key==="eval_win", arena=percent || key==="best_step";
-  const source=arena?challenges:key.endsWith("_s")?rates.filter(r=>r.moves_s!==0):rows;
+  const key=$("metric").value;
+  const source=key.endsWith("_s")?rates.filter(r=>r.moves_s!==0):rows;
   const data=source.filter(r=>Number.isFinite(r[key])&&Number.isFinite(r.step));
-  set("noChart",arena?(percent && challenges.length?"No decisive games":"Waiting for the first challenge"):"Waiting for metrics");
   $("noChart").hidden=data.length>0;
   if(!data.length){$("chart").replaceChildren();set("readout","");return}
   const values=data.map(r=>r[key]), a=data[0].step, b=data.at(-1).step;
   const min=Math.min(...values),max=Math.max(...values),pad=(max-min)*.09 || Math.abs(max)*.1 || 1;
-  const lo=percent?0:Math.max(0,min-pad), hi=percent?1:max+pad;
+  const lo=Math.max(0,min-pad), hi=max+pad;
   const points=data.map(r=>[64+(r.step-a)/Math.max(1,b-a)*426,12+114*(hi-r[key])/(hi-lo)]);
   const [x,y]=points.at(-1);
-  const ticks=percent?4:3;
+  const ticks=3;
   const labels=Array.from({length:ticks+1},(_,i)=>{
     const y=12+i*114/ticks, value=hi-(hi-lo)*i/ticks;
     return '<path d="M64 '+y+'H490" stroke="#30455b"/><text x="54" text-anchor="end" y="'+(y+4)+'">'+
-      (percent?fmt(100*value)+"%":fmt(value,hi>=100?0:3))+'</text>';
+      fmt(value,hi>=100?0:3)+'</text>';
   }).join("");
   // All dynamic SVG values are derived from finite numbers.
   $("chart").innerHTML='<defs><linearGradient id="wash" x1="0" x2="0" y1="0" y2="1">'+
@@ -408,21 +390,20 @@ function plot() {
     '<path d="M64 126L'+points.join(" ")+'L'+x+' 126Z" fill="url(#wash)"/>'+
     '<polyline fill="none" stroke="#f5c777" stroke-width="2" points="'+points.join(" ")+'"/>'+
     '<circle cx="'+x+'" cy="'+y+'" r="3.5" fill="#ffe6ad"/>';
-  set("readout",percent?(Number.isFinite(challenges.at(-1).eval_win)?fmt(values.at(-1)*100)+"%":"No decisive games"):
-    fmt(values.at(-1),key.endsWith("_s")?1:4));
+  set("readout",fmt(values.at(-1),key.endsWith("_s")?1:4));
 }
 function display(state) {
   rows=state.rows;
   rates=currentRates(rows);
-  challenges=state.challenges??[];
   const r=rows.at(-1);
-  showChallenge(r); showSample(state.sample); plot();
+  showSample(state.sample); plot();
   const status=!r?"waiting":r.status==="running" && state.age>90?"stale":r.status;
   set("state",({running:"Training",complete:"Complete",stopped:"Stopped",stale:"Awaiting update",waiting:"Waiting for trainer"})[status] || status);
   $("state").dataset.state=status;
   showRates(status==="running");
+  showPolicy(r,status==="running");
   if(!r)return;
-  set("elapsed",duration(r.elapsed||0));
+  set("elapsed",duration(r.elapsed||0)+" total");
   for(const key of ["games","moves"])set(key,count(r[key]));
   set("step",count(r.updates));
   set("loss","Policy loss "+fmt(r.policy_loss,3)+"  ·  Value loss "+fmt(r.value_loss,3));
@@ -432,15 +413,11 @@ function display(state) {
   });
   set("mix",fmt(recent.classic_games)+" classic  ·  "+fmt(recent.plague_games)+" with Plague"+
     (recent.plague_games?"  ·  "+fmt(recent.plague_wins*100/recent.plague_games)+"% Plague wins":""));
-  const full=r.training_mode==="alphago_zero";
-  set("method",full?"AlphaGo Zero · Self-play":"Self-play");
-  set("coverage",full && recent.moves ?
+  set("coverage",r.training_mode==="alphazero" && recent.moves ?
     fmt(recent.searched_moves)+" of "+fmt(recent.moves)+" decisions searched"+
     (recent.games?"  ·  "+fmt(recent.labelled_games)+" of "+fmt(recent.games)+" games labelled":"") : "");
   const config=[r.device,fmt(r.actors)+" actors"];
   if(r.pipeline)config.push("Pipelined");
-  if(full)config.push(Number.isFinite(r.self_play_step)?
-    "Champion at step "+fmt(r.self_play_step)+" plays both sides":"Learner plays both sides");
   const sims=fmt(r.sims)+(r.sims===1?" simulation":" simulations");
   if(r.search_every>1)set("search",sims+" · ≈ 1 in "+fmt(r.search_every)+" moves searched");
   else set("search","Full search · "+sims+" per new decision");
@@ -455,6 +432,7 @@ async function poll(){
       display(await response.json());
     } catch {
       showRates(false);
+      showPolicy(rows.at(-1),false);
       set("state","Reconnecting");$("state").dataset.state="offline";
     }
   }

@@ -5,7 +5,7 @@ import random
 
 import torch
 
-from phone import CANDIDATES, SIMULATIONS, SIDE, Champion, Game, HERE
+from phone import CANDIDATES, SIMULATIONS, SIDE, Game, HERE, Policy
 
 
 def dimensions(text):
@@ -66,7 +66,7 @@ def measure(worker, policy, w, h, games, seed):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint", type=Path, default=HERE / "runs/duels/best.pt")
+    parser.add_argument("--checkpoint", type=Path, default=HERE / "runs/duels/latest.pt")
     parser.add_argument("--games", type=int, default=250, help="Games per board size")
     parser.add_argument("--simulations", type=int, default=SIMULATIONS, help="Lookahead per action, 0 for raw policy")
     parser.add_argument("--seed", type=int, default=273984)
@@ -78,7 +78,7 @@ def main():
     if not 0 <= args.simulations <= 64:
         parser.error("Choose between 0 and 64 simulations.")
     torch.set_num_threads(1)
-    policy = Champion(args.checkpoint)
+    policy = Policy(args.checkpoint)
     print(f"Policy step {policy.meta['step']}, seed {args.seed}, {args.simulations} simulations", flush=True)
     worker = Game(args.simulations)
     try:

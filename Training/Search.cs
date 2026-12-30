@@ -165,7 +165,7 @@ sealed class Actor
     readonly Random rng;
     readonly Random deals;
     readonly int min, max, k;
-    readonly bool evaluation, squareOnly;
+    readonly bool squareOnly;
     readonly double plagueRate;
     readonly int[] deal = new int[21];
     // At most one new nonterminal node per evaluation. Keep just its value
@@ -174,16 +174,13 @@ sealed class Actor
     Match game;
     Node root, leaf;
     int evaluations, maxDepth;
-    float[] finalRow;
-    public int DecisionSeat => finalRow == null ? game.Seat : -1;
 
-    public Actor(int seed, int min, int max, int k, double plagueRate, bool evaluation = false, bool squareOnly = false)
+    public Actor(int seed, int min, int max, int k, double plagueRate, bool squareOnly = false)
     {
         this.min = min;
         this.max = max;
         this.k = k;
         this.plagueRate = plagueRate;
-        this.evaluation = evaluation;
         this.squareOnly = squareOnly;
         rng = new Random(seed ^ 0x135799);
         deals = new Random(seed);
@@ -209,7 +206,6 @@ sealed class Actor
 
     public unsafe void Observe(byte* row, bool first)
     {
-        if (finalRow != null) return;
         if (first)
         {
             if (game == null || game.Finished) Start();
@@ -234,22 +230,14 @@ sealed class Actor
 
     public unsafe void Accept(float* prediction, bool first)
     {
-        if (finalRow != null) return;
-        leaf.Evaluate(prediction, evaluation ? null : rng);
+        leaf.Evaluate(prediction, rng);
         if (!first) leaf.Backup();
     }
 
     public unsafe void Commit(float* output, int sims)
     {
-        // Python reuses this row for predictions. Republish the first final
-        // result until every other match in the paired batch has finished.
-        if (finalRow != null)
-        {
-            finalRow.AsSpan().CopyTo(new Span<float>(output, k + InfoSize));
-            return;
-        }
         if (sims < 1 || root.Visits != sims) throw new InvalidOperationException("Incomplete search.");
-        int selected = evaluation ? root.MostVisited() : root.PlayIndex(rng);
+        int selected = root.PlayIndex(rng);
         for (int i = 0; i < k; i++)
             output[i] = i < root.Count ? root.VisitsAt(i) / (float)sims : 0;
         float* info = output + k;
@@ -267,7 +255,6 @@ sealed class Actor
         if (!action.Apply(game) || game.Scouting) throw new InvalidOperationException("Illegal self-play move");
         info[1] = !game.Finished ? 0 : game.PlagueWins ? 4 :
             game.Map.Scores[0] > game.Map.Scores[1] ? 1 : game.Map.Scores[1] > game.Map.Scores[0] ? 2 : 3;
-        if (evaluation && game.Finished) finalRow = new ReadOnlySpan<float>(output, k + InfoSize).ToArray();
         root = leaf = null;
     }
 }

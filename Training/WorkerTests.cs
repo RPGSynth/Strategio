@@ -191,93 +191,6 @@ static class WorkerTests
             "one-simulation result stays inside its reply row");
     }
 
-    static unsafe void CheckPairedEvaluation()
-    {
-        const int side = 8, k = 16, sims = 4;
-        int bytes = Encoder.Bytes(side, k);
-        byte* a = stackalloc byte[bytes];
-        byte* b = stackalloc byte[bytes];
-        float* u = stackalloc float[k + Actor.InfoSize];
-        float* v = stackalloc float[k + Actor.InfoSize];
-        foreach (var (batch, rate) in new[] { (256, .5), (14, .2), (8, 0d), (8, 1d) })
-        {
-            var workers = Program.CreateActors(batch, 4, side, k, 349, rate, true);
-            int enabled = 0;
-            for (int i = 0; i < batch; i += 2)
-            {
-                workers[i].Observe(a, true);
-                workers[i + 1].Observe(b, true);
-                Check(new ReadOnlySpan<byte>(a, bytes).SequenceEqual(new ReadOnlySpan<byte>(b, bytes)) &&
-                    workers[i].DecisionSeat == workers[i + 1].DecisionSeat, "paired deal and first decision");
-                if (((float*)a)[0] == 1) enabled++;
-            }
-            Check(enabled == Math.Round(rate * batch / 2), "stratified Plague evaluation pairs");
-        }
-
-        // Identical model replies on both sides must give identical trees,
-        // including sampled candidates, skipped seats and simulated outbreaks.
-        var actors = Program.CreateActors(4, side, side, k, 301, .5, true);
-        var kinds = new int[k];
-        for (int i = 0; i < actors.Length; i += 2)
-        {
-            var left = actors[i];
-            var right = actors[i + 1];
-            float[] final = null;
-            int seats = 0, frozen = 0;
-            for (int turn = 0; turn < 24; turn++)
-            {
-                for (int step = 0; step <= sims; step++)
-                {
-                    left.Observe(a, step == 0);
-                    right.Observe(b, step == 0);
-                    Check(left.DecisionSeat == right.DecisionSeat &&
-                        new ReadOnlySpan<byte>(a, bytes).SequenceEqual(new ReadOnlySpan<byte>(b, bytes)), "paired search");
-                    if (step == 0)
-                    {
-                        if (final != null) Check(left.DecisionSeat == -1, "finished pair has no decision seat");
-                        else
-                        {
-                            Check(left.DecisionSeat is 0 or 1, "duel root seat");
-                            seats |= 1 << left.DecisionSeat;
-                        }
-                        for (int j = 0; j < k; j++)
-                        {
-                            short* move = (short*)(a + 4 * Encoder.Globals) + j * Encoder.ActionShorts;
-                            kinds[j] = move[23] != 0 ? 4 : move[9] != 0 ? 3 : move[8] != 0 ? 2 : move[7] != 0 ? 1 : 0;
-                        }
-                    }
-                    for (int j = 0; j < k; j++) u[j] = v[j] = 1f / k;
-                    u[k] = v[k] = .25f;
-                    u[k + 1] = v[k + 1] = -.25f;
-                    left.Accept(u, step == 0);
-                    right.Accept(v, step == 0);
-                }
-                int seat = left.DecisionSeat;
-                left.Commit(u, sims);
-                right.Commit(v, sims);
-                var result = new ReadOnlySpan<float>(u, k + Actor.InfoSize);
-                Check(result.SequenceEqual(new ReadOnlySpan<float>(v, result.Length)), "paired commit");
-                if (final != null)
-                {
-                    Check(result.SequenceEqual(final), "first terminal result stays frozen");
-                    frozen++;
-                    continue;
-                }
-                int best = 0;
-                float mass = 0;
-                for (int j = 0; j < k; j++)
-                {
-                    mass += u[j];
-                    if (u[j] > u[best]) best = j;
-                }
-                Check(mass == 1 && u[k] == seat && u[k + 10] == kinds[best] && u[k + 12] >= 1,
-                    "duel uses the most visited root action for the deciding seat");
-                if (u[k + 1] != 0) final = result.ToArray();
-            }
-            Check(seats == 3 && frozen > 1, "both duel seats act and stop after exactly one game");
-        }
-    }
-
     static unsafe void CheckNeighbors(Match game, Cell[] cells, short* action)
     {
         Span<int> counts = stackalloc int[5];
@@ -304,7 +217,6 @@ static class WorkerTests
         CheckNeuralSearch();
         CheckRootNoise();
         CheckSearchProtocol();
-        CheckPairedEvaluation();
         const int side = 16, k = 16, sims = 8;
         byte* row = stackalloc byte[Encoder.Bytes(side, k)];
         float* globals = (float*)row;
