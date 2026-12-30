@@ -40,7 +40,11 @@ Block all open edges to contain the Plague. A blocked draw tries smaller whole s
 
 At the minimum size, four rounds give each player 12 tiles. Allowing another 12 for opposing draws leaves eight squares per player for paths and pockets. Automatic length aims for 72% combined coverage before the draw adjustment. Custom rounds range from four to the board area divided by six times the player count, rounded down. The game reserves space for every unspent player tile and at least one black square per remaining turn.
 
-The Plague still places at most one shape per turn. Longer games, more players and crowded custom deals favour smaller pieces by sometimes sampling extra shapes and keeping the smallest. These odds are set before play. The game never changes them based on the score.
+The Plague still places at most one shape per turn. It sometimes samples extra shapes from the starting decks and keeps the smallest. The odds account for match length, crowding and player count. They never depend on the score.
+
+**When both sides exceed 10 squares**, the Plague favours smaller shapes as the shorter side grows, up to 20 squares across. If a siege removes at least two tiles, that response and the following response favour smaller shapes even more. Breaking a shield or removing a single tile does not trigger this effect. Consecutive effects never stack.
+
+See the [Plague balance tests](Docs/Plague-balance.md) for the comparison across board sizes.
 
 ## Tactics
 

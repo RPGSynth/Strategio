@@ -13,7 +13,10 @@ namespace Strategio
         public enum Growth { None, Seed, Spread, Jump, Contained }
         readonly Shape[] pool;
         readonly int seed;
-        readonly double extraDraws;
+        readonly double extraDraws, siegeDraws;
+        internal double MeanSize { get; }
+        internal double SiegeMeanSize { get; }
+        internal bool SiegeRelief => siegeDraws > 0;
         readonly List<Cell> candidates = new List<Cell>();
 
         public Plague(IEnumerable<Shape> deck, int matchSeed, Rules setup)
@@ -34,6 +37,39 @@ namespace Strategio
             double largeTable = Math.Min(1, (setup.Players - 2) / 3.0) * Math.Clamp((turns - 80) / 160.0, 0, 1);
             extraDraws = bias * Math.Min(1, fill / .75) +
                 crowding * (.145 + .18 * length + .012 * setup.Players + .35 * largeTable);
+
+            // The shorter side limits how many open routes the Plague has.
+            // Leave boards up to 10 across alone. Stop increasing the effect
+            // at 20, and cap the total extra samples in very long games:
+            // a duel still has at most six sieges, even on a 64 x 64 board.
+            double span = Math.Clamp((Math.Min(setup.Width, setup.Height) - 10) / 10.0, 0, 1);
+            double seats = 2.0 / setup.Players;
+            double duration = Math.Min(1, turns / 18.0) * Math.Min(1, 48.0 / turns);
+            extraDraws += .22 * Math.Sqrt(span) * seats * duration * (1 - .7 * crowding);
+
+            // A successful multi-tile siege costs material on BOTH sides.
+            // Bias just that response and the following one toward small pieces.
+            siegeDraws = 6 * span * span * seats;
+            MeanSize = MeanMinimum(extraDraws);
+            SiegeMeanSize = siegeDraws > 0 ? MeanMinimum(extraDraws + siegeDraws) : MeanSize;
+        }
+
+        // The search estimates growth before fitting or containment. For
+        // N draws the minimum reaches a size iff all N draws reach it.
+        double MeanMinimum(double extra)
+        {
+            int draws = 1 + (int)extra;
+            double fraction = extra - (int)extra, mean = 0;
+            for (int size = 1; size <= 5; size++)
+            {
+                int count = 0;
+                foreach (var piece in pool)
+                    if (piece.Cells.Length >= size) count++;
+                if (count == 0) break;
+                double p = (double)count / pool.Length;
+                mean += Math.Pow(p, draws) * (1 - fraction + fraction * p);
+            }
+            return mean;
         }
 
         // Only the starting deck is shared. Each branch has its own
@@ -45,6 +81,9 @@ namespace Strategio
             pool = source.pool;
             seed = matchSeed;
             extraDraws = source.extraDraws;
+            siegeDraws = source.siegeDraws;
+            MeanSize = source.MeanSize;
+            SiegeMeanSize = source.SiegeMeanSize;
         }
 
         static bool Touches(int[,] board, Cell p)
@@ -91,7 +130,7 @@ namespace Strategio
             return Array.Empty<Cell>();
         }
 
-        public Cell[] Draw(int[,] board, int turn, int blackCount, int capacity, out Growth mode)
+        public Cell[] Draw(int[,] board, int turn, int blackCount, int capacity, out Growth mode, bool afterSiege = false)
         {
             var rng = new Random(unchecked(seed ^ (turn * 0x3569C193) ^ 0x5F1B7123));
             mode = blackCount == 0 ? Growth.Seed : rng.Next(100) < JumpPercent ? Growth.Jump : Growth.Spread;
@@ -118,12 +157,13 @@ namespace Strategio
             }
             // Sample with replacement. A blocked draw retries smaller whole
             // shapes from the same decks, down to a single tile.
+            double redraws = extraDraws + (afterSiege ? siegeDraws : 0);
             while (capacity > 0 && candidates.Count > 0)
             {
                 Shape pick = pool[rng.Next(pool.Length)];
                 // Each extra draw keeps the smaller piece. An expected
                 // 1.2 extra draws means one plus a 20% chance of another.
-                for (double chance = extraDraws; chance > 0 && rng.NextDouble() < chance; chance--)
+                for (double chance = redraws; chance > 0 && rng.NextDouble() < chance; chance--)
                 {
                     var second = pool[rng.Next(pool.Length)];
                     if (second.Cells.Length < pick.Cells.Length) pick = second;

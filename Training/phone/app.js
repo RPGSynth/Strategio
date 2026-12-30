@@ -61,6 +61,7 @@ $("help").onclick=()=>dialog("How to play",
   "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Confirm with Place piece. Each action spends a shape.</p>"+
   "<p><strong>Win territory.</strong> Exposed tiles earn one point. Block every horizontal and vertical route to the edge. The player with more distinct boundary tiles claims the empty squares and keeps their own enclosed pieces. Tied leaders split the space.</p>"+
   "<p><strong>The Plague.</strong> Black squares are permanent. They spread after every turn, with a 5% chance to jump. They never score for you or help seal a wall. Beat the black count together, then outscore Crimson. The Plague wins equal totals. When the players beat it but tie each other, they share first place.</p>"+
+  "<p><strong>Wide boards.</strong> When both dimensions exceed 10, the Plague favors smaller shapes. A siege that clears at least two tiles increases that effect for the immediate draw and the next one.</p>"+
   "<p><strong>Intelligence.</strong> You see tile counts. Scout to reveal exact scores for one turn. Crimson knows both scores for free. Everyone must build in the final round.</p>"+
   "<p><strong>Best policy.</strong> Refresh loads the saved benchmark leader for the next AI move. The percentage is its credit against a random builder. Shared wins count half.</p>");
 async function post(op, params={}) {
@@ -339,7 +340,7 @@ function showWatch(g){
   byId("combined",g.plague?"Team "+fmt(sum)+" · Plague "+g.black:g.width+" × "+g.height+" · Classic");
   byId("version","Both AIs · "+fmt(policy.step));
   byId("last",done?(running?"Next match starts in a few seconds.":"Match over. Tap New game to watch another."):
-    "AI vs AI · "+g.width+" × "+g.height+" · "+(g.plague?"Plague on":"Classic"));
+    g.smallerNextDraw?"Siege · Next Plague draw favors small shapes.":"AI vs AI · "+g.width+" × "+g.height+" · "+(g.plague?"Plague on":"Classic"));
   if(!done)$("scores").children[g.seat].classList.add("moving");
 }
 function schedule(){
@@ -380,6 +381,7 @@ function render(){
   const replies=g.replies||[];
   const moveName=m=>["built "+m.cells.length+(m.cells.length===1?" tile":" tiles"),"attacked","fortified","passed","scouted"][m.kind];
   byId("last",replies.length?"Crimson "+replies.map(moveName).join(", then ")+".":g.finished?"Match complete.":g.scouting?"Scouting spends your selected piece.":g.turn===0?"You open this duel.":"You open the next round and play again.");
+  if(g.smallerNextDraw)byId("last",$("last").textContent+" The next Plague draw favors small shapes.");
   if(end){
     byId("turn",g.scouting?"Scouting":({human:"You win",ai:"Crimson wins",plague:"The Plague wins",shared:"Shared victory"})[g.winner]);
     byId("handStatus",g.scouting?"Exact scores":"Final scores");

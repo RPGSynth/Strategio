@@ -108,6 +108,12 @@ namespace Strategio
         public bool PlayersWin => Finished && !PlagueWins;
         public Plague.Growth LastGrowth => Turn == 0 ? Plague.Growth.None : history[Turn - 1].Growth;
         public IReadOnlyList<Cell> LastBlack => Turn == 0 ? Array.Empty<Cell>() : history[Turn - 1].Black;
+        // Derive the remaining response from history so undo and search
+        // branches cannot extend or lose it. Consecutive sieges never stack.
+        public bool SmallerNextDraw => plague != null && plague.SiegeRelief && !Finished &&
+            Turn > 0 && history[Turn - 1].ClearedGroup;
+        internal double ProjectedGrowth => plague == null || Finished ? 0 :
+            (Remaining - 1) * plague.MeanSize + (SmallerNextDraw ? plague.SiegeMeanSize : plague.MeanSize);
         public bool Finished => Turn >= TotalTurns;
         public int Filled { get; private set; }
         public bool Scouting { get; private set; }
@@ -147,6 +153,7 @@ namespace Strategio
             public Action Kind;
             public int Index, Actor, Owner, Id, PreviousHit, PreviousTurn;
             public bool Absorbed;
+            public bool ClearedGroup => Kind == Action.Siege && !Absorbed && Squares.Length >= 2;
             public Shape Original, Oriented;
             public Cell[] Squares;
             public Cell[] Black = Array.Empty<Cell>();
@@ -333,7 +340,8 @@ namespace Strategio
                 // square per remaining action, even at the custom round limit.
                 unspent -= move.Original.Cells.Length;
                 int capacity = Board.Length - Filled - Map.Plagued - unspent - Remaining;
-                move.Black = plague.Draw(Board, Turn, Map.Plagued, capacity, out move.Growth);
+                bool afterSiege = move.ClearedGroup || (Turn >= 2 && history[Turn - 2].ClearedGroup);
+                move.Black = plague.Draw(Board, Turn, Map.Plagued, capacity, out move.Growth, afterSiege);
                 foreach (var p in move.Black) Board[p.x, p.y] = Plague.Black;
             }
             rewound = false;

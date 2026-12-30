@@ -1,16 +1,48 @@
 """Fast bridge and learning checks. Run after building SelfPlay.csproj in Release."""
 from argparse import Namespace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import torch
 
 from arena import Arena, row_bytes, sample_board
 from network import Inference, Network
-from train import Replay, update
+from train import EVAL_RULES, Replay, resume_champion, update
 
 
 class Tests(unittest.TestCase):
+    def test_resume_champion(self):
+        with TemporaryDirectory() as folder:
+            a = Namespace(run=Path(folder), actors=4, candidates=4, max_side=8)
+            path = a.run / "best.pt"
+            model = Network(a.max_side, a.candidates)
+            net = Inference(model, a.actors, row_bytes(a), torch.device("cpu"), False)
+            incumbent = Network(a.max_side, a.candidates)
+            incumbent.policy[-1].bias.detach().fill_(1)
+            torch.save(dict(version=1, model=incumbent.state_dict(), optimizer={"step": 18},
+                            counts={"step": 20, "games": 101}, metrics={"eval_win": .95}), path)
+            old = dict(best_eval=.95, best_step=20, eval_win=.8, eval_step=30, entropy=2.)
+            result = dict(eval_win=.75, eval_rules=EVAL_RULES, eval_games=4)
+            with patch("train.benchmark", return_value=result) as evaluate:
+                metrics = old.copy()
+                resume_champion(a, net, metrics)
+                self.assertEqual(evaluate.call_args.args[1].model.policy[-1].bias.item(), 1)
+                self.assertEqual(model.policy[-1].bias.item(), 0)
+                self.assertEqual(metrics, dict(best_eval=.75, best_step=20, entropy=2.))
+                # The last saved training state might still contain the old rating.
+                resume_champion(a, net, old)
+                evaluate.assert_called_once()
+                self.assertEqual(old, metrics)
+            saved = torch.load(path, weights_only=True)
+            self.assertEqual(saved["counts"], dict(step=20, games=101))
+            self.assertEqual(saved["optimizer"], dict(step=18))
+            self.assertEqual(saved["metrics"], dict(result, eval_step=20, best_eval=.75, best_step=20))
+            for name, value in incumbent.state_dict().items():
+                self.assertTrue(torch.equal(saved["model"][name], value))
+
     def test_rewards(self):
         a = Namespace(actors=4, candidates=4, max_side=8, replay=128)
         replay = Replay(a)

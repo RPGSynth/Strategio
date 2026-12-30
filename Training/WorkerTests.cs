@@ -23,7 +23,7 @@ static class WorkerTests
         short* moves = (short*)(globals + Encoder.Globals);
         byte* board = (byte*)(moves + k * Encoder.ActionShorts);
         var rng = new Random(4080);
-        int kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
+        int smallerDraws = 0, kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
         for (int seed = 0; seed < 48; seed++)
         {
             var (w, h, plague) = (seed % 4) switch
@@ -31,7 +31,7 @@ static class WorkerTests
                 0 => (4, 4, false),
                 1 => (8, 8, true),
                 2 => (13, 9, false),
-                _ => (9, 13, true)
+                _ => seed % 8 == 3 ? (9, 13, true) : (16, 16, true)
             };
             var game = new Match(new Rules { Width = w, Height = h, Players = 2, PlagueEnabled = plague }, seed, seed / 2 % 2);
             int[] deal = new int[21];
@@ -44,6 +44,8 @@ static class WorkerTests
                 Encoder.Write(row, side, game, node, deal);
                 float scale = MathF.Sqrt(w * h);
                 Check(globals[0] == (plague ? 1 : 0) && globals[8] == game.Map.Plagued / scale, "Plague observation");
+                Check(globals[95] == (game.SmallerNextDraw ? 1 : 0), "siege response flag");
+                if (game.SmallerNextDraw) smallerDraws++;
                 Check(globals[6] == (game.SingleFallback ? 1 : 0), "fallback flag");
                 for (int x = 0; x < side; x++)
                     for (int y = 0; y < side; y++)
@@ -97,6 +99,7 @@ static class WorkerTests
             if (lost) losses++;
             else if (sign != 0) wins++;
         }
+        Check(smallerDraws > 0, "missing siege response in observations");
         Check(kinds == 15 && losses > 0 && wins > 0 && rescues > 0, "missing outcome, tactic or fallback coverage");
 
         // Drive the same observation / reply cycle as the mapped worker using

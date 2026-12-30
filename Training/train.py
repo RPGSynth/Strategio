@@ -1,6 +1,7 @@
 """Train one shared policy/value network on real 1v1 Strategio games."""
 import argparse
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import os
@@ -16,6 +17,9 @@ import torch
 from arena import Arena, WORKER, row_bytes, sample_board
 from network import Network, Inference
 import monitor
+
+# Ratings from before the Plague rebalance are not comparable.
+EVAL_RULES = 2
 
 
 def arguments():
@@ -128,7 +132,7 @@ def benchmark(a, inference):
             first[index] = info[index, 1]
             enabled[index] = info[index, 2]
     credit = (first == 1 + np.arange(len(first)) % 2).astype(float) + .5 * (first == 3)
-    result = dict(eval_win=float(credit.mean()), eval_games=len(first),
+    result = dict(eval_rules=EVAL_RULES, eval_win=float(credit.mean()), eval_games=len(first),
                   eval_plague_losses=int((first == 4).sum()))
     for name, mask in (("plague", enabled), ("classic", ~enabled)):
         if mask.any():
@@ -162,6 +166,35 @@ def replace(src, dest):
             if attempt == 5:
                 raise
             time.sleep(.025)
+
+
+def resume_champion(a, inference, metrics):
+    """Keep the incumbent, but compare both policies under the current game rules."""
+    path = a.run / "best.pt"
+    if not path.is_file() or a.actors < 2:
+        return
+    incumbent = torch.load(path, map_location="cpu", weights_only=True)
+    if incumbent["version"] != 1:
+        raise ValueError("Incompatible champion checkpoint")
+    step = incumbent["counts"]["step"]
+    scores = incumbent["metrics"]
+    if scores.get("eval_rules") != EVAL_RULES:
+        # Never swap parameters underneath the optimizer or captured CUDA graph.
+        model = deepcopy(inference.model)
+        model.load_state_dict(incumbent["model"])
+        net = Inference(model, a.actors, row_bytes(a), inference.device, graph=False)
+        result = benchmark(a, net)
+        scores.update(result, eval_step=step, best_step=step, best_eval=result["eval_win"])
+        tmp = path.with_suffix(".tmp")
+        torch.save(incumbent, tmp)
+        replace(tmp, path)
+        print(f"Re-rated champion at step {step}: {scores['eval_win']:.2%}", flush=True)
+    # The best file may already be migrated if interrupted before the next save.
+    if metrics.get("eval_rules") != EVAL_RULES:
+        for key in list(metrics):
+            if key.startswith("eval_"):
+                del metrics[key]
+    metrics.update(best_step=step, best_eval=scores["eval_win"])
 
 
 def train(a):
@@ -241,9 +274,13 @@ def train(a):
         last_save = time.perf_counter()
 
     def evaluate():
-        metrics.update(benchmark(a, inference))
+        result = benchmark(a, inference)
+        if not result:
+            return
+        metrics.update(result)
         metrics["eval_step"] = counts["step"]
-        if counts["updates"] > 0 and metrics.get("eval_win", -1) > metrics.get("best_eval", -1):
+        if (counts["updates"] > 0 and counts["step"] > metrics.get("best_step", -1)
+                and metrics["eval_win"] > metrics.get("best_eval", -1)):
             metrics["best_eval"] = metrics["eval_win"]
             metrics["best_step"] = counts["step"]
             save()
@@ -268,8 +305,11 @@ def train(a):
 
     seed = random.Random((a.seed << 32) + counts["step"]).randrange(2**30)
     try:
-        if a.eval_every and not a.resume:
-            evaluate()
+        if a.eval_every:
+            if a.resume:
+                resume_champion(a, inference, metrics)
+            else:
+                evaluate()
         record("running")
         with Arena(a, seed) as boards:
             while True:

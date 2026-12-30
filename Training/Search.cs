@@ -85,7 +85,7 @@ sealed class Node
         // Current points + unspent material, allowing for continuing growth.
         // This is a leaf heuristic only. Final labels come from Match.
         float risk = State.Setup.PlagueEnabled ?
-            .5f * (1 - MathF.Tanh((team - 2.7f * State.Remaining) / MathF.Sqrt(4 + 2 * State.Remaining))) : 0;
+            .5f * (1 - MathF.Tanh((team - (float)State.ProjectedGrowth) / MathF.Sqrt(4 + 2 * State.Remaining))) : 0;
         float difference = hint * (1 - risk);
         initial = new(.68f * a + .32f * (difference - risk), .68f * b + .32f * (-difference - risk));
     }

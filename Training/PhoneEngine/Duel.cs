@@ -142,7 +142,7 @@ sealed class Duel
             @protected = new[] { game.Protected(Human), game.Protected(Ai) },
             sieges = new[] { game.SiegeLeft(Human), game.SiegeLeft(Ai) },
             tiles = new[] { game.TileCount(Human), game.TileCount(Ai) },
-            black = game.Map.Plagued,
+            black = game.Map.Plagued, smallerNextDraw = game.SmallerNextDraw,
             tray = game.Tray(Human).Select(s => s.Cells.Select(c => new[] { c.x, c.y })),
             selectedSlot, selectedTransform,
             lastBlack = game.LastBlack.Select(Index),

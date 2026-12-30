@@ -93,6 +93,8 @@ static class Encoder
         g[31] = (w * h - game.Filled - map.Plagued) / (float)(w * h);
         for (int i = 0; i < deal.Length; i++) g[74 + i] = deal[i];
 
+        // Last reserved global. A recent siege affects the next response.
+        g[95] = game.SmallerNextDraw ? 1 : 0;
         short* actions = (short*)(g + Globals);
         byte* board = (byte*)(actions + k * ActionShorts);
         for (int y = 0; y < h; y++)

@@ -5,8 +5,126 @@ using Strategio;
 
 static partial class Tests
 {
+    static void GrowthScaling()
+    {
+        // Same deck, area and total turns isolate the effect of the shorter side.
+        var empty = new Match(new Rules { Width = 20, Height = 20, Players = 2 }, 13);
+        var pool = empty.Tray(0).Concat(empty.Tray(1)).ToArray();
+        Plague Draws(int w, int h, int players = 2) =>
+            new Plague(pool, 13, new Rules { Width = w, Height = h, Players = players });
+        var narrow = Draws(10, 40);
+        var medium = Draws(16, 25);
+        var wide = Draws(20, 20);
+        Check(!narrow.SiegeRelief && narrow.MeanSize == narrow.SiegeMeanSize &&
+            narrow.MeanSize == Draws(40, 10).MeanSize, "No extra relief through ten squares across");
+        Check(narrow.MeanSize > medium.MeanSize && medium.MeanSize > wide.MeanSize &&
+            medium.SiegeMeanSize > wide.SiegeMeanSize && wide.SiegeMeanSize < wide.MeanSize,
+            "Wider boards reduce normal and post-siege draws");
+        Check(Draws(20, 20, 4).SiegeMeanSize > wide.SiegeMeanSize, "Less siege relief at larger tables");
+        Check(Math.Abs(empty.ProjectedGrowth - empty.Remaining * wide.MeanSize) < 1e-9, "Initial growth projection");
+
+        // Every piece fits on an empty board, so these draws measure the
+        // pre-fit distribution without frontier or capacity constraints.
+        const int trials = 8192;
+        foreach (bool siege in new[] { false, true })
+        {
+            double expected = siege ? wide.SiegeMeanSize : wide.MeanSize;
+            int total = 0;
+            for (int i = 1; i <= trials; i++)
+                total += wide.Draw(empty.Board, i, 0, empty.Board.Length, out _, siege).Length;
+            double measured = (double)total / trials;
+            Check(Math.Abs(measured - expected) < .07,
+                $"Open-board draw mean {measured:F3}, expected {expected:F3} (siege: {siege})");
+            Console.WriteLine($"20x20 {(siege ? "post-siege" : "normal")} draw: {measured:F3} tiles over {trials} samples, projected {expected:F3}.");
+        }
+    }
+
+    static void SiegeResponses()
+    {
+        // This seed gives different sizes for ordinary and reduced draws at
+        // each observed frontier, including both responses and the next turn.
+        const int seed = 5;
+        var target = Cell.zero;
+        var neighbor = new Cell(1, 0);
+        // In a duel, the second builder also opens the second round. Reverse
+        // the roles to let that builder protect a domino before it is hit.
+        Match Prepare(int size = 2, int side = 20, bool shield = false, bool classic = false)
+        {
+            var m = new Match(new Rules { Width = side, Height = side, Players = 2, PlagueEnabled = !classic }, seed);
+            Pick(m, shield ? 1 : size);
+            if (m.Hand.Width > 1) m.Rotate(true);
+            Check(m.Place(target), "First siege fixture");
+            Pick(m, shield ? size : 1);
+            Check(m.Place(neighbor), "Adjacent siege fixture");
+            if (shield) Check(m.Fortify(neighbor) && m.Fortified(2), "Shield the domino");
+            Pick(m, 5);
+            return m;
+        }
+
+        var m = Prepare();
+        var initial = new Match(m.Setup, seed);
+        var draws = new Plague(initial.Tray(0).Concat(initial.Tray(1)), seed, m.Setup);
+        // Recreate the frontier just before the response, independent of
+        // Match's choice of the normal or smaller draw distribution.
+        void CheckDraw(Match game, bool smaller)
+        {
+            var board = (int[,])game.Board.Clone();
+            foreach (var cell in game.LastBlack) board[cell.x, cell.y] = -1;
+            var expected = draws.Draw(board, game.Turn, game.Map.Plagued - game.LastBlack.Count,
+                board.Length, out var mode, smaller);
+            Check(game.LastGrowth == mode && game.LastBlack.SequenceEqual(expected),
+                $"Correct Plague response on turn {game.Turn} (smaller: {smaller})");
+        }
+
+        var pass = m.Fork();
+        Check(pass.Pass() && !pass.SmallerNextDraw, "Passing does not earn siege relief");
+        CheckDraw(pass, false);
+        var single = Prepare(size: 1);
+        Check(single.Siege(target) && single.Filled == 1 && !single.SmallerNextDraw, "No relief for single tile");
+        CheckDraw(single, false);
+        var guarded = Prepare(shield: true);
+        Check(guarded.Siege(neighbor) && !guarded.Fortified(2) && guarded.Filled == 3 &&
+            !guarded.SmallerNextDraw, "No relief for breaking a shield");
+        CheckDraw(guarded, false);
+        var small = Prepare(side: 10);
+        Check(small.Siege(target) && small.Filled == 1 && !small.SmallerNextDraw, "Small boards retain normal draws");
+        var classic = Prepare(classic: true);
+        Check(classic.Siege(target) && classic.Filled == 1 && !classic.SmallerNextDraw &&
+            classic.ProjectedGrowth == 0 && classic.Map.Plagued == 0 && classic.LastGrowth == Plague.Growth.None,
+            "Classic siege never triggers the Plague");
+
+        var large = initial.Fork();
+        Pick(large, 5);
+        var edge = large.Hand.Cells.OrderByDescending(p => p.x).First();
+        Check(large.Place(Cell.zero), "Five-tile target");
+        Pick(large, 1);
+        Check(large.Place(edge + new Cell(1, 0)), "Foothold beside the five-tile target");
+        Pick(large, 5);
+        Check(large.Siege(edge) && large.Filled == 1 && large.SmallerNextDraw, "Larger sieges also trigger relief");
+
+        double before = m.ProjectedGrowth;
+        Check(m.Siege(target) && m.Filled == 1 && m.SmallerNextDraw, "Domino removal earns two smaller draws");
+        CheckDraw(m, true);
+        double remaining = (m.Remaining - 1) * draws.MeanSize + draws.SiegeMeanSize;
+        Check(Math.Abs(m.ProjectedGrowth - remaining) < 1e-9, "Exactly one reduced response remains");
+        var branch = m.Fork();
+        Check(branch.SmallerNextDraw && branch.ProjectedGrowth == m.ProjectedGrowth, "Fork inherits siege relief");
+        Check(m.Undo(m.Approver) && !m.SmallerNextDraw && m.ProjectedGrowth == before &&
+            m.Siege(target) && m.LastBlack.SequenceEqual(branch.LastBlack), "Undo and replay the initial response");
+        Check(branch.Pass() && !branch.SmallerNextDraw && m.SmallerNextDraw, "Only the fork consumes relief");
+        CheckDraw(branch, true);
+        Check(m.Pass() && !m.SmallerNextDraw && m.LastBlack.SequenceEqual(branch.LastBlack) &&
+            Math.Abs(m.ProjectedGrowth - m.Remaining * draws.MeanSize) < 1e-9, "Relief expires after one following draw");
+        Check(m.Undo(m.Approver) && m.SmallerNextDraw && m.Pass() && m.LastBlack.SequenceEqual(branch.LastBlack),
+            "Undo and replay the follow-up response");
+        Check(m.Pass() && !m.SmallerNextDraw, "No third reduced draw");
+        CheckDraw(m, false);
+    }
+
     static void Outbreaks()
     {
+        GrowthScaling();
+        SiegeResponses();
         const int black = Plague.Black;
         var grid = new int[8, 8];
         for (int x = 0; x < 8; x++)

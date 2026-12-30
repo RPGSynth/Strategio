@@ -124,6 +124,7 @@ namespace Strategio
             string status = Game.LastGrowth == Plague.Growth.Seed ? "First seed" :
                 Game.LastGrowth == Plague.Growth.Jump ? "Outbreak" : "Spread";
             if (Game.Reveal) status = "Players   " + Game.Map.Combined / Territory.Unit;
+            else if (Game.SmallerNextDraw) status = "Smaller pieces likely";
             else if (Game.LastGrowth == Plague.Growth.Contained) status = "Contained";
             else if (Game.Turn == 0) status = "Dormant";
             else status += "   +" + Game.LastBlack.Count;

@@ -77,12 +77,12 @@ namespace Strategio
                         }
                         if (outbreak)
                         {
-                            Row(0, "One enemy for the whole table", "Switch the Plague on or off before play. When on, it draws a copy",
-                                "from all starting trays after each turn, even a pass or a siege.");
-                            Row(1, "Block the spread", "The first black piece lands at random. Each new piece must touch",
-                                "black along an edge, with a " + Plague.JumpPercent + "% chance to start a distant outbreak.");
-                            Row(2, "Box it in", "A blocked draw retries smaller shapes. Seal every open edge",
-                                "to stop local growth. A jump or a broken wall can restart the spread.");
+                            Row(0, "One draw after every action", "The Plague copies shapes from all starting trays, even after a pass.",
+                                "It starts at random. New pieces normally touch black along an edge.");
+                            Row(1, "Box it in", "A blocked draw tries smaller shapes. Seal every edge to stop it.",
+                                "Each turn has a " + Plague.JumpPercent + "% chance of starting a distant outbreak.");
+                            Row(2, "Slower growth on wide boards", "With both sides over 10, smaller shapes become more likely.",
+                                "If a siege clears 2+ tiles, the next two draws favour them even more.");
                             Row(3, "Permanent black squares", "Each black tile scores one for the Plague, even inside a region.",
                                 "It never helps close a wall. You cannot claim, shield or remove it.");
                             Row(4, "Survive together, win on points", "Your combined score must beat the Plague. It wins ties.",
