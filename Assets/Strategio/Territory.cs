@@ -7,6 +7,10 @@ namespace Strategio
     // square votes once. Tied leaders share empty cells and keep their own tiles.
     public sealed class Territory
     {
+        // Only empty squares connect pockets. Occupied walls vote on
+        // each side. A solid interior has no adjacent empty square.
+        enum Zone : byte { Wall, Outside, Pocket, Solid }
+
         // Up to 16 players and the Plague can share a region. LCM(1..17)
         // keeps every split exact, including the final comparison on a tie.
         public const long Unit = 12252240;
@@ -33,13 +37,13 @@ namespace Strategio
             Scores = new long[players];
             Enclosed = new bool[w, h];
             Occupied = new bool[w, h];
-            var outside = new bool[w, h];
+            var zone = new Zone[w, h];
             var queue = new Queue<Cell>();
             bool Border(int x, int y) => x == 0 || y == 0 || x == w - 1 || y == h - 1;
             void Flood(int x, int y)
             {
-                if (Occupied[x, y] || outside[x, y]) return;
-                outside[x, y] = true;
+                if (Occupied[x, y] || zone[x, y] == Zone.Outside) return;
+                zone[x, y] = Zone.Outside;
                 queue.Enqueue(new Cell(x, y));
             }
             for (int x = 0; x < w; x++)
@@ -65,17 +69,31 @@ namespace Strategio
             PlagueScore = Plagued * Unit;
             void Award(int x, int y, int seat)
             {
+                // A tile can border multiple winning pockets, or already
+                // have scored as an exposed tile. Its own point is unique.
+                if (Owner[x, y] >= 0) return;
                 Owner[x, y] = seat;
                 Scores[seat] += Unit;
             }
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
                 {
-                    if (outside[x, y]) continue;
-                    bool exposed = Occupied[x, y] && (Border(x, y) || outside[x - 1, y] ||
-                        outside[x + 1, y] || outside[x, y - 1] || outside[x, y + 1]);
-                    if (!exposed) Enclosed[x, y] = true;
-                    else if (seats[x, y] >= 0) Award(x, y, seats[x, y]);
+                    if (zone[x, y] == Zone.Outside) continue;
+                    if (!Occupied[x, y])
+                    {
+                        zone[x, y] = Zone.Pocket;
+                        Enclosed[x, y] = true;
+                        continue;
+                    }
+                    bool exposed = Border(x, y) || zone[x - 1, y] == Zone.Outside ||
+                        zone[x + 1, y] == Zone.Outside || zone[x, y - 1] == Zone.Outside || zone[x, y + 1] == Zone.Outside;
+                    Enclosed[x, y] = !exposed;
+                    if (exposed)
+                    {
+                        if (seats[x, y] >= 0) Award(x, y, seats[x, y]);
+                    }
+                    else if (Occupied[x - 1, y] && Occupied[x + 1, y] && Occupied[x, y - 1] && Occupied[x, y + 1])
+                        zone[x, y] = Zone.Solid;
                 }
 
             var visited = new bool[w, h];
@@ -85,7 +103,8 @@ namespace Strategio
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
                 {
-                    if (!Enclosed[x, y] || visited[x, y]) continue;
+                    Zone kind = zone[x, y];
+                    if ((kind != Zone.Pocket && kind != Zone.Solid) || visited[x, y]) continue;
                     region.Clear();
                     boundary.Clear();
                     Array.Clear(votes, 0, votes.Length);
@@ -99,13 +118,13 @@ namespace Strategio
                         {
                             var q = p + d;
                             if (!q.Inside(w, h)) continue;
-                            if (Enclosed[q.x, q.y])
+                            if (zone[q.x, q.y] == kind)
                             {
                                 if (visited[q.x, q.y]) continue;
                                 visited[q.x, q.y] = true;
                                 queue.Enqueue(q);
                             }
-                            else if (Occupied[q.x, q.y] && boundary.Add(q))
+                            else if (zone[q.x, q.y] == Zone.Wall && boundary.Add(q))
                             {
                                 int voter = seats[q.x, q.y];
                                 votes[voter == Plague.Black ? players : voter]++;
@@ -124,6 +143,16 @@ namespace Strategio
                             mask |= 1 << i;
                         }
                     if (leaders > 1 && !shareTies) continue;
+
+                    // An enclosed wall tile keeps its point if its owner
+                    // leads in at least one pocket it borders. Solid groups
+                    // are judged separately and never join empty pockets.
+                    if (kind == Zone.Pocket)
+                        foreach (var p in boundary)
+                        {
+                            int seat = seats[p.x, p.y];
+                            if (seat >= 0 && votes[seat] == best) Award(p.x, p.y, seat);
+                        }
                     foreach (var p in region)
                     {
                         int seat = seats[p.x, p.y];

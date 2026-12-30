@@ -81,8 +81,8 @@ namespace Strategio
                                 "place a shape of up to three tiles. Its first landing is random.");
                             Row(1, "Box it in", "The Plague spreads only along black edges. Clear the last black piece",
                                 "and it can return anywhere on the board before the next turn.");
-                            Row(2, "Black walls win territory", "Every black square scores one point, even inside a rival region.",
-                                "Black tiles also vote for territory. Tied leaders split empty squares.");
+                            Row(2, "Black walls win territory", "Every black tile scores one point, even inside a rival pocket.",
+                                "It also gets one vote in each pocket it borders.");
                             Row(3, "Attack or reinforce", "Before the final round, you can attack a black piece or shield it.",
                                 "To shield it, sacrifice a shape along its edge and skip your next turn.");
                             Row(4, "Survive together, win on points", "Your combined score must beat the Plague. It wins ties.",
@@ -94,10 +94,10 @@ namespace Strategio
                                 "In the final round, build unless you owe a skip.");
                             Row(1, "Build your position", "Pick a shape and click an empty spot. Rotate with Q or E and flip",
                                 "with F. If no shape fits anywhere, you can still place one square.");
-                            Row(2, "Close a region", "Each exposed tile earns a point. Surround empty cells so they have",
-                                "no horizontal or vertical path to the edge of the board.");
-                            Row(3, "Win the boundary", "Most distinct boundary tiles wins the empty cells. Tied leaders split",
-                                "them equally. Leaders keep their own interior tiles. Rivals score zero.");
+                            Row(2, "Intact walls separate pockets", "Each exposed tile earns one point. A pocket has no horizontal",
+                                "or vertical path to the board edge. Score each pocket separately.");
+                            Row(3, "Win with the most votes", "Each bordering tile votes once per pocket. Tied leaders split empty",
+                                "squares equally. Only leaders score their own interior tiles.");
                             Row(4, "Read the board", "Scroll to zoom, middle-drag to pan and press R to fit. N shows player",
                                 "numbers. Highest score wins if you survive any active Plague.");
                         }

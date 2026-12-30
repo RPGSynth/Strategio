@@ -62,9 +62,11 @@ For both siege and fortification, the selected shape must fit on empty squares a
 
 ## Scoring
 
-Each exposed tile earns a point. Empty cells that reach the board edge through horizontal or vertical moves are open. The remaining empty cells and fully enclosed tiles form regions. Each distinct boundary tile casts one vote for its owner.
+**Intact walls separate territories.** Follow empty squares up, down, left and right. If you can reach the board edge, the space is open. Otherwise, those connected squares form a pocket. Diagonal gaps never join pockets. A shield protects a piece from an ordinary attack. Walls separate pockets with or without a shield.
 
-The player or Plague with the most votes scores the empty cells in that region. **Tied leaders split those points equally.** Each leader also keeps their own enclosed tiles. Enclosed rival tiles score zero and still deny that space to the leaders. Stars on the map mark captured empties, stripes show a split and crosses indicate trapped tiles.
+Each distinct tile along the pocket’s edge casts one vote for its owner. A tile touching several sides of the same pocket votes once. A divider can vote in both pockets. The player or Plague with the most votes claims the empty squares. **Tied leaders split them equally.** A breach that connects two pockets triggers a single vote over their new boundary.
+
+Each tile can score at most one point. Exposed tiles score automatically. An enclosed wall tile scores if its owner leads or ties in at least one pocket it borders. A group of tiles buried inside a solid block has its own vote among the immediately surrounding tiles. Only the leaders keep their own buried tiles. Black tiles always score for the Plague. Stars mark claimed spaces, stripes show splits and crosses mark trapped tiles worth zero.
 
 Fractions count exactly for ranking, with up to two decimals shown on screen. When the Plague is active, the collective score must first exceed its full score.
 

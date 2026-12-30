@@ -274,15 +274,14 @@ static partial class Tests
         var rules = new Rules { Width = 8, Height = 8, Players = 2 };
         // These final positions would be victories for the players if the
         // engine compared them against the number of black tiles alone.
-        foreach (int seed in new[] { 78, 9094 })
+        foreach (var (seed, team, plague, tiles) in new[] { (78, 12.5m, 12.5m, 12), (235, 13.5m, 15.5m, 13) })
         {
             var match = new Match(rules, seed);
             while (!match.Finished)
                 Check(match.Turn < 3 ? match.Pass() : Build(match, seed + 3 * match.Turn), "Territory victory setup");
             Check(match.Map.Combined > match.Map.Plagued * Unit && match.PlagueWins && match.Winners.Length == 0,
                 "The Plague wins on its full score including territory");
-            Check(seed == 78 ? match.Map.Combined == match.Map.PlagueScore :
-                match.Map.PlagueScore > match.Map.Combined && match.Map.PlagueScore % Unit != 0,
+            Check(match.Map.Combined == team * Unit && match.Map.PlagueScore == plague * Unit && match.Map.Plagued == tiles,
                 "Exact tie and fractional lead both defeat the players");
         }
         var singleton = new Shape(new[] { Cell.zero });

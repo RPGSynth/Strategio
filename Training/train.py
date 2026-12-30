@@ -18,8 +18,8 @@ from arena import Arena, WORKER, row_bytes, sample_board
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-# Benchmark only against games with build-only final turns.
-EVAL_RULES = 5
+# Re-evaluate champions under independent territory scoring for each pocket.
+EVAL_RULES = 6
 
 
 def arguments():
