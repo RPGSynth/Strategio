@@ -156,11 +156,11 @@ static partial class Tests
         var guarded = Prepare(shield: true);
         var pierced = guarded.Fork();
         Check(guarded.Siege(neighbor, Beside(guarded, neighbor)) && !guarded.Fortified(2) && guarded.Filled == 8 &&
-            !guarded.SmallerNextDraw && !guarded.Protected(1), "Breaking a shield gives no relief or immunity");
+            !guarded.SmallerNextDraw, "Breaking a shield does not change Plague growth");
         Check(pierced.Siege(neighbor, Beside(pierced, neighbor), pierce: true) && pierced.Filled == 6 &&
             pierced.TileCount(1) == 0 && pierced.SkipCount(0) == 1, "Piercing the domino counts as an actual hit");
-        Check(pierced.LastSkipped.SequenceEqual(new[] { 0, 1 }) && !pierced.Protected(1),
-            "The two skipped slots exhaust the victim's one cycle of protection");
+        Check(pierced.LastSkipped.SequenceEqual(new[] { 0, 1 }),
+            "Both players pay their scheduled skips after the piercing attack");
         CheckDraw(pierced, true);
         CheckDraw(guarded, false);
         var small = Prepare(side: 10);

@@ -504,7 +504,6 @@ namespace Strategio
                 PlayerName(seat, x + 46, y, w - (skips > 0 ? 205 : 139), size, turn ? Ivory : 0xc2d1e4);
                 if (skips > 0) c.Text(skips == 1 ? "SKIP" : "SKIP ×" + skips, x + w - 96, y, 14, Gold, Bold, 1);
                 string countText = Game.Reveal ? Game.Map.Points(seat) : Game.TileCount(seat).ToString();
-                if (!Game.Reveal && Game.Protected(seat)) Symbol(new Point(x + w - 76, y), "shield", MathF.Min(22, pitch * .78f), Gold);
                 c.Text(countText, x + w - 6, y, Min(size + 1, 1500 / Max(1, c.Measure(countText, 22, Bold))), Ivory, Bold, 1);
             }
             string mapButton = Game.Scouting ? "End scouting" : Game.Reveal ? (territory ? "Show pieces" : "Territory map") : "Scout territory";

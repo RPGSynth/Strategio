@@ -18,8 +18,8 @@ from arena import Arena, WORKER, row_bytes, sample_board
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-# Re-evaluate champions under the revised wall, siege and Plague draw rules.
-EVAL_RULES = 7
+# Re-evaluate champions under 4.3.1, where a hit no longer shields the whole player.
+EVAL_RULES = 8
 
 
 def arguments():

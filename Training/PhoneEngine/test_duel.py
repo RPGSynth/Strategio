@@ -30,6 +30,7 @@ class PhoneEngineTests(unittest.TestCase):
         return self.send("start", width=width, height=height, plague=plague, seed=seed, side=20, k=24)
 
     def ai(self, state, build_only=False):
+        self.assertNotIn("protected", state)
         row = base64.b64decode(self.send("observe")["observation"], validate=True)
         self.assertEqual(len(row), 384 + 64*24 + 12*20*20)
         self.assertEqual(struct.unpack_from("<f", row)[0], int(state["plague"]))

@@ -105,12 +105,12 @@ static partial class Tests
             "Reject diagonal, overlap, off-board placement and fortifying a rival without spending a piece");
         Check(m.CanPierce && !m.Siege(a, b, pierce: true) && m.Turn == 1, "An ordinary target cannot be pierced");
         Check(m.Siege(a, b) && m.Board[a.x, a.y] == -1 && m.Board[b.x, b.y] == 1 &&
-            m.Filled == 1 && m.TileCount(1) == 1 && m.Protected(0), "Siege places the selected shape and removes the target");
+            m.Filled == 1 && m.TileCount(1) == 1, "Siege places the selected shape and removes the target");
         Check(m.Turn == 3 && m.LastActionTurn == 2 && m.Seat == 0 && m.LastSkipped.SequenceEqual(new[] { 1 }) &&
             !m.SkipsNext(1) && m.Tray(1).Count == 24, "Back-to-back turn skipped without spending a second shape");
         Check(!m.Undo() && m.Approver != m.LastActor && !m.Undo(m.LastActor) && m.Undo(m.Approver) &&
             !m.Undo(m.Approver), "One approved undo");
-        Check(m.Turn == 1 && m.Filled == 1 && !m.Protected(0) && m.TileCount(0) == 1 && m.TileCount(1) == 0 &&
+        Check(m.Turn == 1 && m.Filled == 1 && m.TileCount(0) == 1 && m.TileCount(1) == 0 &&
             m.Bag.Count == 25 && !m.SkipsNext(1) && !m.LastSkipped.Any(), "Undo includes automatic skips and restores the victim");
         var replay = m.Fork();
         Check(replay.Place(b) && replay.Turn == 2 && !replay.CanUndo && !replay.Undo(replay.Approver),
@@ -161,11 +161,11 @@ static partial class Tests
         Pick(m, 1);
         var pierce = m.Fork();
         Check(m.Seat == 2 && m.Siege(a, c) && m.Filled == 2 && !m.Fortified(1) && m.PieceId[7, 7] == 1 &&
-            m.PieceId[8, 7] == 7 && m.SkipCount(2) == 1 && !m.Protected(0),
-            "Breaking a shield leaves both pieces and gives no player-wide immunity");
+            m.PieceId[8, 7] == 7 && m.SkipCount(2) == 1,
+            "Breaking a shield leaves both pieces and costs one skip");
         var follow = m.Fork();
         Pick(follow, 1);
-        Check(follow.Seat == 1 && follow.Siege(a, b) && follow.Protected(0) && follow.TileCount(0) == 0,
+        Check(follow.Seat == 1 && follow.Siege(a, b) && follow.TileCount(0) == 0,
             "Another player can immediately attack the exposed piece");
         Check(m.Undo(m.Approver) && m.Fortified(1) && m.SkipCount(0) == 1 && m.SkipCount(2) == 0 &&
             m.Siege(a, c) && m.Pass() && m.Seat == 0, "Undo a shield break including the intervening skipped slot");
@@ -173,8 +173,8 @@ static partial class Tests
         Check(m.Fortify(a, b) && m.Fortified(1), "A piece may be reinforced again after its shield breaks");
 
         Check(pierce.CanPierce && pierce.Siege(a, c, pierce: true) && !pierce.Fortified(1) &&
-            pierce.TileCount(0) == 0 && pierce.TileCount(2) == 1 && pierce.Protected(0) && pierce.SkipCount(2) == 2,
-            "Piercing removes the whole protected piece, gives hit immunity and costs two future turns");
+            pierce.TileCount(0) == 0 && pierce.TileCount(2) == 1 && pierce.SkipCount(2) == 2,
+            "Piercing removes the whole shielded piece and costs two future turns");
         int spent = pierce.Tray(2).Count, skips = 0;
         while (pierce.Seat != 2)
         {
@@ -189,10 +189,11 @@ static partial class Tests
         Pick(m, 1);
         Check(m.Place(a) && m.Pass(), "Set up an end-of-round attack");
         Pick(m, 1);
-        Check(m.Siege(a, b) && m.Round == 2 && m.Seat == 1 && m.Protected(0),
-            "Changing rounds cannot bypass protection before the victim's next turn");
-        Check(m.Pass() && m.Seat == 0 && m.Pass() && !m.Protected(0),
-            "Protection expires once the victim has had a response");
+        Check(m.Siege(a, b) && m.Round == 2 && m.Seat == 1 && m.SkipsNext(2),
+            "An attack at the round boundary still costs the next turn");
+        Pick(m, 1);
+        Check(m.Siege(b, a) && m.Seat == 0 && m.LastSkipped.SequenceEqual(new[] { 2 }) &&
+            m.SkipsNext(1) && m.TileCount(2) == 0, "A counterattack leaves both attackers paying their skips");
 
         m = Fresh();
         Check(!m.Reveal && m.Scout() && m.Reveal && m.Turn == 1 && m.Tray(0).Count == 24, "Scout costs a shape");
@@ -231,7 +232,7 @@ static partial class Tests
                 m.Siege(b, anchor, pierce: true) == enough, "Piercing requires at least two future slots");
             if (!enough)
             {
-                Check(m.Fortified(2) && m.Siege(b, anchor) && !m.Protected(1),
+                Check(m.Fortified(2) && m.Siege(b, anchor) && !m.Fortified(2),
                     "With one future slot the player can still break the shield");
                 Check(m.Finished && m.LastActionTurn == 4 && m.LastSkipped.SequenceEqual(new[] { 0, 1 }),
                     "Both players can owe their last slots without receiving a free build");
@@ -494,7 +495,7 @@ static partial class Tests
             Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2), "Cancelling a shield attack changes nothing");
             Tap(811, 465); Tap(pierce ? 975 : 625, 520);
             Check(m.Turn == 6 && m.Filled == (pierce ? 2 : 3) && !m.Fortified(2) &&
-                !m.Protected(1 - m.LastActor) && m.SkipCount(m.LastActor) == (pierce ? 1 : 0) &&
+                m.SkipCount(m.LastActor) == (pierce ? 1 : 0) &&
                 m.LastSkipped.Count == 2, "Shield dialog commits only the chosen attack");
         }
         app = new Table(canvas) { Seed = 312 };
@@ -513,7 +514,7 @@ static partial class Tests
         if (args.Contains("--deals")) { PlagueSimulation.CompareDeals(); return; }
         if (args.Contains("--plague")) { PlagueSimulation.Run(args.Contains("--holdout"), args.Contains("--longest")); return; }
         if (args.Contains("--balance")) { Balance.Run(args.Contains("--compare"), args.Contains("--holdout")); return; }
-        Score(); BlackTerritory(); AdjacentTerritory(); Combat(); Immunity(); Exploits();
+        Score(); BlackTerritory(); AdjacentTerritory(); Combat(); ConsecutiveAttacks(); Exploits();
         Rounds(); Outbreaks(); Forks(); UI(); DesktopGuards();
         Console.WriteLine($"{checks:N0} assertions passed, including 180 full matches, scoring fixtures and UI checks.");
     }

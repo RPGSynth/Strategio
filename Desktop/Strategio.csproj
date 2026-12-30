@@ -8,7 +8,7 @@
     <AssemblyName>Strategio</AssemblyName>
     <RootNamespace>Strategio</RootNamespace>
     <Product>Strategio</Product>
-    <Version>4.3.0</Version>
+    <Version>4.3.1</Version>
     <ApplicationIcon>Strategio.ico</ApplicationIcon>
     <DebugType>embedded</DebugType>
   </PropertyGroup>

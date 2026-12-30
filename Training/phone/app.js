@@ -66,7 +66,7 @@ $("help").onclick=()=>dialog("How to play",
   "<p><strong>Watch AI vs AI.</strong> Azure and Crimson both use the best loaded policy. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
   "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Confirm with Place piece. Each action spends a shape.</p>"+
   "<p><strong>Attack.</strong> In Tactics, preview your shape beside a red or black piece of equal or smaller size. Tap the target, then confirm. Remove the piece or, if shielded, break only its shield. Your shape stays. You skip your next turn.</p>"+
-  "<p><strong>After a hit.</strong> Lose a piece and you are safe until you act or two scheduled turns pass, whichever comes first. Skips count. Breaking a shield gives no immunity. The Plague never gains hit immunity.</p>"+
+  "<p><strong>After a hit.</strong> Losing a piece leaves your other pieces open to attack immediately. A shield protects only the piece you reinforce.</p>"+
   "<p><strong>Pierce.</strong> Choose Pierce to remove a shield and its piece together. Your shape stays and you skip two turns. You must have two future turns left.</p>"+
   "<p><strong>Reinforce.</strong> Spend your shape beside a blue or black piece. Your shape disappears and you skip your next turn. Shields last until broken and cannot stack.</p>"+
   "<p><strong>Final round.</strong> All tactics close, including Pass and Scout. Any skips you owe still apply. If you have a turn, place a shape.</p>"+
@@ -272,7 +272,6 @@ function overlay() {
       if(owner!==1 && owner!==-2)return game.plague?"Choose a red or black piece.":"Choose a red piece.";
       if(kind===4 && !game.canPierce)return "Piercing requires two future turns.";
       if(kind===4 && !game.shields.includes(id))return "Pierce requires a shielded target.";
-      if(owner===1 && game.protected[1])return "Crimson is protected after an attack.";
       if(points.length<sizes.get(id))return "Place at least "+sizes.get(id)+" tiles to attack this piece.";
     }else{
       if(owner!==0 && owner!==-2)return game.plague?"Choose a blue or black piece.":"Choose a blue piece.";
@@ -496,9 +495,9 @@ $("map").onclick=()=>{map=!map;render()};
 $("tactics").onclick=()=>{
   if(game.finalRound)return;
   const black=game.black?" or black":"";
-  const attackable=(_,i)=>game.board[i]===-2 || (game.board[i]===1 && !game.protected[1]);
-  const canAttack=game.ids.some(attackable);
-  const canPierce=game.canPierce && game.ids.some((id,i)=>attackable(id,i) && game.shields.includes(id));
+  const attackable=owner=>owner===-2 || owner===1;
+  const canAttack=game.board.some(attackable);
+  const canPierce=game.canPierce && game.ids.some((id,i)=>attackable(game.board[i]) && game.shields.includes(id));
   const canShield=game.ids.some((id,i)=>(game.board[i]===0||game.board[i]===-2) && !game.shields.includes(id));
   const items=[
     [1,"Attack","Remove a red"+black+" piece or break only its shield. Your shape stays.",!canAttack],

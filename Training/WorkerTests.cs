@@ -49,6 +49,7 @@ static class WorkerTests
                 Check(globals[0] == (plague ? 1 : 0) && globals[8] == (float)game.Map.PlagueScore / Territory.Unit / scale, "Plague observation");
                 if (game.Map.PlagueScore > game.Map.Plagued * Territory.Unit) bonus++;
                 Check(globals[12] == 0 && globals[19] == game.SkipCount(1 - seat), "skip observation");
+                Check(globals[13] == 0 && globals[20] == 0, "reserved checkpoint inputs");
                 Check(globals[95] == (game.SmallerNextDraw ? 1 : 0), "siege response flag");
                 if (game.SmallerNextDraw) smallerDraws++;
                 Check(globals[6] == (game.SingleFallback ? 1 : 0), "fallback flag");

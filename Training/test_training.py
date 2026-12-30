@@ -23,8 +23,8 @@ class Tests(unittest.TestCase):
             incumbent = Network(a.max_side, a.candidates)
             incumbent.policy[-1].bias.detach().fill_(1)
             torch.save(dict(version=CHECKPOINT_VERSION, model=incumbent.state_dict(), optimizer={"step": 18},
-                            counts={"step": 20, "games": 101}, metrics={"eval_win": .95}), path)
-            old = dict(best_eval=.95, best_step=20, eval_win=.8, eval_step=30, entropy=2.)
+                            counts={"step": 20, "games": 101}, metrics={"eval_win": .95, "eval_rules": EVAL_RULES - 1}), path)
+            old = dict(best_eval=.95, best_step=20, eval_win=.8, eval_step=30, eval_rules=EVAL_RULES - 1, entropy=2.)
             result = dict(eval_win=.75, eval_rules=EVAL_RULES, eval_games=4)
             with patch("train.benchmark", return_value=result) as evaluate:
                 metrics = old.copy()

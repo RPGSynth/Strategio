@@ -70,7 +70,8 @@ static class Encoder
             g[baseIndex] = (float)map.Scores[seat] / Territory.Unit / unit;
             g[baseIndex + 1] = game.TileCount(seat) / unit;
             g[baseIndex + 2] = game.SkipCount(seat);
-            g[baseIndex + 3] = game.Protected(seat) ? 1 : 0;
+            // Reserve inputs 13 and 20 so version 3 checkpoints keep their existing layout.
+            g[baseIndex + 3] = 0;
             var tray = game.Tray(seat);
             g[baseIndex + 4] = tray.Count / (float)game.Setup.Deal;
             int tiles = 0;

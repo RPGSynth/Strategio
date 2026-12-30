@@ -107,9 +107,9 @@ namespace Strategio
                         {
                             Row(0, "Siege   /   X or right-click", "Select a rival or black piece. Place an equal or larger shape beside it.",
                                 "Your shape stays. Remove the target and skip your next turn.");
-                            Row(1, "Protection after a loss", "Lose a piece and you are safe until you act or one turn cycle passes,",
-                                "whichever comes first. Skipped turns count toward that cycle.");
-                            Row(2, "Attacking a shield", "Breaking a shield costs one skip and gives no protection.",
+                            Row(1, "Consecutive attacks", "Rivals can hit your other pieces before your next turn.",
+                                "Only a shield protects a piece, even while you skip turns.");
+                            Row(2, "Attacking a shield", "Breaking a shield costs one skip. The piece stays in place.",
                                 "Removing both shield and piece requires two future turns to skip.");
                             Row(3, "Fortify   /   G", "Sacrifice a shape beside your own piece or a black piece and skip",
                                 "your next turn. Each piece can hold one shield until it is broken.");

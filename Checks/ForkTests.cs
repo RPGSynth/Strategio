@@ -18,7 +18,7 @@ static partial class Tests
             a.Map.Plagued == b.Map.Plagued && a.Map.PlagueScore == b.Map.PlagueScore &&
             a.LastSkipped.SequenceEqual(b.LastSkipped) && a.LastActionTurn == b.LastActionTurn &&
             Enumerable.Range(0, a.Setup.Players).All(s => a.SkipCount(s) == b.SkipCount(s) &&
-                a.Protected(s) == b.Protected(s) && a.Tray(s).SequenceEqual(b.Tray(s))) &&
+                a.Tray(s).SequenceEqual(b.Tray(s))) &&
             a.Winners.SequenceEqual(b.Winners);
 
         foreach (bool enabled in new[] { false, true })
@@ -49,8 +49,8 @@ static partial class Tests
         root.Flip();
         var attack = root.Fork();
         var anchor = Beside(attack, victim);
-        Check(attack.Siege(victim, anchor) && attack.Protected(0) && attack.SkipsNext(1), "Fork can siege");
-        Check(root.TileCount(0) == 1 && !root.SkipsNext(1) && !root.Protected(0), "Siege stays local");
+        Check(attack.Siege(victim, anchor) && attack.TileCount(0) == 0 && attack.SkipsNext(1), "Fork can siege");
+        Check(root.TileCount(0) == 1 && !root.SkipsNext(1), "Siege stays local");
         var rollback = attack.Fork();
         Check(rollback.Undo(rollback.Approver) && !rollback.Fork().CanUndo && attack.CanUndo,
             "Undo lock copied and isolated");
@@ -64,15 +64,15 @@ static partial class Tests
         Pick(defense, 5);
         var strike = Beside(defense, ally);
         var counter = defense.Fork();
-        Check(counter.Siege(ally, strike) && !counter.Fortified(2) && !counter.Protected(1) &&
+        Check(counter.Siege(ally, strike) && !counter.Fortified(2) &&
             counter.PieceId[7, 8] == 2 && defense.Fortified(2), "Breaking a shield stays local to the fork");
         var pierce = defense.Fork();
-        Check(pierce.Siege(ally, strike, pierce: true) && !pierce.Protected(1) && pierce.TileCount(1) == 0 &&
+        Check(pierce.Siege(ally, strike, pierce: true) && !pierce.Fortified(2) && pierce.TileCount(1) == 0 &&
             pierce.LastSkipped.SequenceEqual(new[] { 0, 1 }) && pierce.SkipCount(0) == 1 && defense.Fortified(2),
-            "Two skipped slots exhaust immunity, leaving the attacker one skip in this fork");
+            "Both seats skip once, leaving the attacker one more skip in this fork");
         var restore = pierce.Fork();
         Check(restore.Undo(restore.Approver) && restore.Fortified(2) && SamePosition(defense, restore, lockUndo: true),
-            "Undo restores shield, hit immunity, pending skips and prior outbreaks");
+            "Undo restores shield, pending skips and prior outbreaks");
         Check(restore.Siege(ally, strike, pierce: true) && SamePosition(pierce, restore, lockUndo: true),
             "Piercing replay gives the original turn order and Plague draws");
         Check(restore.Pass() && restore.SkipCount(0) == 0 && pierce.SkipCount(0) == 1,

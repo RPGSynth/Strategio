@@ -194,7 +194,6 @@ sealed class Duel
             round = game.Round, rounds = game.Setup.Deal, finished = game.Finished, scouting = game.Scouting,
             finalRound = game.FinalRound, singleFallback = game.SingleFallback,
             board, ids, shields,
-            @protected = new[] { game.Protected(Human), game.Protected(Ai) },
             skipsNext = new[] { game.SkipsNext(Human), game.SkipsNext(Ai) },
             skipCount = new[] { game.SkipCount(Human), game.SkipCount(Ai) }, canPierce = game.CanPierce,
             tiles = new[] { game.TileCount(Human), game.TileCount(Ai) },
