@@ -1,7 +1,7 @@
-"""Fast bridge and learning checks. Run after building SelfPlay.csproj in Release."""
+"""Search, replay and learning checks. Build SelfPlay.csproj in Release first."""
 from argparse import Namespace
 from copy import deepcopy
-from itertools import islice
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
@@ -11,14 +11,75 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-from arena import Arena, row_bytes, sample_board
+from arena import INFO_SIZE, Arena, row_bytes, sample_board
 from monitor import _Run
 from network import CHECKPOINT_VERSION, Inference, Network
 from championship import MatchPredictions, benchmark, score_series
-from train import CudaUpdate, EVAL_RULES, Replay, challenge, search_schedule, update
+from train import CudaUpdate, EVAL_RULES, Replay, arguments, challenge, train, update
 
 
 class Tests(unittest.TestCase):
+    def test_search_is_mandatory(self):
+        for flag, value in (("--sims", "0"), ("--sims", "-1"), ("--search-every", "12")):
+            with self.subTest(flag=flag, value=value), patch("sys.argv", ["train.py", flag, value]):
+                with patch("sys.stderr", new_callable=StringIO), self.assertRaises(SystemExit) as exc:
+                    arguments()
+                self.assertEqual(exc.exception.code, 2)
+        with patch("sys.argv", ["train.py", "--sims", "1"]):
+            self.assertEqual(arguments().sims, 1)
+
+    def test_resume_mixed_search_checkpoint(self):
+        with TemporaryDirectory() as folder:
+            argv = ["train.py", "--run", folder, "--resume", "--cpu", "--threads", "1", "--port", "0",
+                    "--actors", "2", "--games", "12", "--batch", "8", "--replay", "16",
+                    "--candidates", "4", "--max-side", "8", "--sims", "2", "--eval-every", "5"]
+            with patch("sys.argv", argv):
+                a = arguments()
+            model = Network(a.max_side, a.candidates)
+            opt = torch.optim.AdamW(model.parameters(), lr=a.lr)
+            old = dict(step=10, updates=2, games=10, moves=240, searched_moves=20, labelled_games=8,
+                       nodes=280, plague_games=5, classic_games=5, seat0_wins=5, seat1_wins=4,
+                       plague_wins=1, ties=0)
+            metrics = dict(best_step=5, eval_step=10, eval_kind="head_to_head", eval_rules=EVAL_RULES)
+            # Distinct weights expose accidental use of the learner for self-play.
+            with torch.no_grad():
+                model.stem.bias.fill_(1)
+                torch.save(dict(version=3, model=model.state_dict(), counts=dict(step=5)),
+                           a.run / "best.pt")
+                model.stem.bias.fill_(2)
+                torch.save(dict(version=3, model=model.state_dict(), optimizer=opt.state_dict(),
+                                counts=old, metrics=metrics, elapsed=4., config=dict(search_every=12)),
+                           a.run / "latest.pt")
+
+            playing_weights = []
+
+            def turn(inference):
+                playing_weights.append(inference.model.stem.bias[0].item())
+                self.assertLessEqual(len(playing_weights), 2)
+                info = np.zeros((2, INFO_SIZE), np.float32)
+                info[:, 3:5] = 8
+                info[:, 11:13] = [3, 1]
+                if len(playing_weights) == 2:
+                    info[:, 1] = [1, 2]
+                return np.zeros((2, row_bytes(a)), np.uint8), np.eye(4, dtype=np.float32)[:2], info
+
+            with patch("train.signal.signal"), patch("train.Arena") as arena, patch("train.benchmark") as duel:
+                arena.return_value.__enter__.return_value.turn.side_effect = turn
+                duel.return_value = dict(eval_wins=1, eval_losses=1, eval_ties=0, eval_plague_losses=0)
+                train(a)
+            self.assertEqual(playing_weights, [1., 1.])
+            duel.assert_called_once()
+            self.assertEqual(duel.call_args.args[1].model.stem.bias[0].item(), 2.)
+            row = json.loads((a.run / "metrics.jsonl").read_text().splitlines()[-1])
+            self.assertEqual(row["training_mode"], "alphago_zero")
+            self.assertEqual(row["search_every"], 1)
+            self.assertEqual(row["self_play_step"], 5)
+            self.assertEqual(row["replay"], 4)
+            saved = torch.load(a.run / "latest.pt", map_location="cpu", weights_only=True)
+            for key, delta in (("moves", 4), ("searched_moves", 4), ("games", 2), ("labelled_games", 2)):
+                self.assertEqual(row[key], old[key] + delta)
+                self.assertEqual(saved["counts"][key], row[key])
+
     def test_outcomes_after_rule_change(self):
         with TemporaryDirectory() as folder:
             log = Path(folder) / "metrics.jsonl"
@@ -34,6 +95,25 @@ class Tests(unittest.TestCase):
             self.assertIsNone(state["evaluation"])
             self.assertEqual(state["recent"]["plague_games"], 5)
             self.assertEqual(state["recent"]["plague_wins"], 4)
+
+    def test_dashboard_separates_search_modes_but_keeps_title_history(self):
+        with TemporaryDirectory() as folder:
+            log = Path(folder) / "metrics.jsonl"
+            run = _Run(folder)
+            common = dict(game_rules=EVAL_RULES, eval_kind="head_to_head", eval_games=256,
+                          eval_step=40, eval_opponent=30, best_step=40)
+            rows = [
+                dict(common, step=40, search_every=12, moves=800, searched_moves=70),
+                dict(common, step=45, search_every=1, moves=900, searched_moves=170),
+                dict(common, step=45, search_every=1, training_mode="alphago_zero", moves=900, searched_moves=170),
+                dict(common, step=50, search_every=1, training_mode="alphago_zero", moves=1000, searched_moves=270),
+            ]
+            log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            state = json.loads(run.snapshot())
+            self.assertEqual(state["rows"], rows[2:])
+            self.assertEqual(state["recent"]["searched_moves"], 100)
+            self.assertEqual(state["recent"]["moves"], 100)
+            self.assertEqual([r["step"] for r in state["challenges"]], [40])
 
     def test_championship(self):
         with TemporaryDirectory() as folder:
@@ -158,7 +238,7 @@ class Tests(unittest.TestCase):
     def test_rewards(self):
         a = Namespace(actors=4, candidates=4, max_side=8, replay=128)
         replay = Replay(a)
-        info = np.zeros((4, 14))
+        info = np.zeros((4, INFO_SIZE))
         roots = np.zeros((4, row_bytes(a)), dtype=np.uint8)
         pi = np.full((4, 4), .25, dtype=np.float32)
         replay.append(roots, pi, info)
@@ -169,41 +249,49 @@ class Tests(unittest.TestCase):
         np.testing.assert_array_equal(replay.y[:8], [
             [1, -1], [-1, 1], [-1, 1], [1, -1], [0, 0], [0, 0], [-1, -1], [-1, -1]])
 
-    def test_fast_terminal_rewards_only_searched_moves(self):
+    def test_reject_partial_or_invalid_search_batches_atomically(self):
         a = Namespace(actors=2, candidates=4, max_side=8, replay=16)
         replay = Replay(a)
         roots = np.zeros((2, row_bytes(a)), np.uint8)
-        roots[:, 0] = [41, 52]
+        info = np.zeros((2, INFO_SIZE), np.float32)
         visits = np.eye(4, dtype=np.float32)[:2]
-        info = np.zeros((2, 14), np.float32)
-        info[:, 0] = [1, 0]
         replay.append(roots, visits, info)
+        info[:, 1] = 1
+        with self.assertRaises(ValueError):
+            replay.append(roots[:1], visits, info)
+        for bad in ([0, 0, 0, 0], [1, -1, 0, 1], [1, np.nan, 0, 0]):
+            invalid = visits.copy()
+            invalid[1] = bad
+            with self.assertRaises(ValueError):
+                replay.append(roots, invalid, info)
+        self.assertEqual(replay.count, 0)
+        self.assertEqual([len(episode) for episode in replay.pending], [1, 1])
+        self.assertEqual(replay.append(roots, visits, info), 2)
+        self.assertEqual(replay.count, 4)
 
-        # A fast turn only returns one root for display. Actor 0's earlier
-        # search was for seat 1, which won on seat 0's final move.
-        display = np.zeros_like(roots[:1])
-        info[:, :2] = [[0, 2], [1, 0]]
-        replay.append(display, np.zeros_like(visits), info, fast=True)
-        self.assertEqual(replay.count, 1)
-        # Actor 0 then finishes an entirely unsearched game. Actor 1 loses
-        # to the Plague, which supplies the outcome for its pending search.
-        info[:, :2] = [[1, 1], [1, 4]]
-        replay.append(display, np.zeros_like(visits), info, fast=True)
+    def test_full_episode_targets_across_interleaved_games(self):
+        a = Namespace(actors=2, candidates=4, max_side=8, replay=16)
+        replay = Replay(a)
+        targets = np.eye(4, dtype=np.float32)
+
+        def append(ids, moves, seats_and_results):
+            roots = np.zeros((2, row_bytes(a)), np.uint8)
+            roots[:, 0] = ids
+            info = np.zeros((2, INFO_SIZE), np.float32)
+            info[:, :2] = seats_and_results
+            return replay.append(roots, targets[moves], info)
+
+        self.assertEqual(append([11, 21], [0, 1], [[1, 0], [0, 0]]), 0)
+        self.assertEqual(append([12, 22], [2, 3], [[0, 2], [1, 0]]), 1)
         self.assertEqual(replay.count, 2)
+        # Actor 0 finishes its next game while actor 1 loses to the Plague.
+        self.assertEqual(append([13, 23], [1, 0], [[1, 1], [1, 4]]), 2)
+        self.assertEqual(replay.count, 6)
         self.assertFalse(any(replay.pending))
-        np.testing.assert_array_equal(replay.x[:2], roots)
-        np.testing.assert_array_equal(replay.pi[:2], visits)
-        np.testing.assert_array_equal(replay.y[:2], [[1, -1], [-1, -1]])
-
-    def test_search_schedule(self):
-        self.assertTrue(all(islice(search_schedule(1, 43), 100)))
-        for interval in (2, 5, 12):
-            schedule = list(islice(search_schedule(interval, 43), interval * 5000))
-            self.assertTrue(schedule[0])
-            self.assertEqual(schedule[:100], list(islice(search_schedule(interval, 43), 100)))
-            gaps = np.diff(np.flatnonzero(schedule))
-            self.assertEqual(set(gaps), {interval - 1, interval, interval + 1})
-            self.assertAlmostEqual(gaps.mean(), interval, delta=.05)
+        np.testing.assert_array_equal(replay.x[:6, 0], [11, 12, 13, 21, 22, 23])
+        np.testing.assert_array_equal(replay.pi[:6], targets[[0, 2, 1, 1, 3, 0]])
+        np.testing.assert_array_equal(replay.y[:6], [
+            [1, -1], [-1, 1], [-1, 1], [-1, -1], [-1, -1], [-1, -1]])
 
     @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.is_bf16_supported(), "BF16 CUDA required")
     def test_cuda_update_matches_eager(self):

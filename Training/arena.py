@@ -9,21 +9,21 @@ from pathlib import Path
 import numpy as np
 
 WORKER = Path(__file__).parent / "bin" / "Release" / "net8.0" / "SelfPlay.dll"
-INFO_SIZE = 14  # Actor.InfoSize, including the next-move search request.
+INFO_SIZE = 13  # Actor.InfoSize
 
 
 def row_bytes(args):
     return 384 + 64 * args.candidates + 12 * args.max_side ** 2
 
 
-def _turn(workers, inference, fast):
+def _turn(workers, inference):
     """Alternate predictions, handing each worker back its buffer immediately."""
     first = workers[0]
     n, k = first.batch, first.k
     batch = n * len(workers)
-    # Fast turns train no policy target. Only the live display needs a root.
-    roots = np.empty((1 if fast else batch, first.size), np.uint8)
-    for step in range(1 if fast else first.sims + 1):
+    roots = np.empty((batch, first.size), np.uint8)
+    # One root evaluation followed by a fixed number of tree simulations.
+    for step in range(first.sims + 1):
         for i, worker in enumerate(workers):
             worker.expect(b'S' if step else b'D' if worker.evaluation else b'R')
             if not step:
@@ -31,21 +31,17 @@ def _turn(workers, inference, fast):
                 # A root's evaluator stays fixed throughout its entire tree.
                 if worker.evaluation:
                     inference.set_roots(worker.out[:, k].copy())
-                if not fast:
-                    roots[i*n:(i+1)*n] = worker.obs
-                elif not i:
-                    roots[:] = worker.obs[:1]
+                roots[i*n:(i+1)*n] = worker.obs
             worker.out[:, :k+2] = inference.predict(worker.obs)
             # While we serve the other half, this process searches its next leaf.
-            worker.child.stdin.write(b'F' if fast else b'.')
+            worker.child.stdin.write(b'.')
 
-    pi = np.zeros((batch, k), np.float32) if fast else np.empty((batch, k), np.float32)
+    pi = np.empty((batch, k), np.float32)
     info = np.empty((batch, INFO_SIZE), np.float32)
     for i, worker in enumerate(workers):
         worker.expect(b'T')
         rows = slice(i*n, (i+1)*n)
-        if not fast:
-            pi[rows] = worker.out[:, :k]
+        pi[rows] = worker.out[:, :k]
         info[rows] = worker.out[:, k:]
         worker.child.stdin.write(b'.')
     return roots, pi, info
@@ -53,6 +49,8 @@ def _turn(workers, inference, fast):
 
 class Arena:
     def __init__(self, args, seed, evaluation=False):
+        if args.sims < 1:
+            raise ValueError("Every move needs at least one tree simulation.")
         self.batch = args.actors
         self.k = args.candidates
         self.evaluation = evaluation
@@ -79,8 +77,8 @@ class Arena:
         if got != stage:
             raise RuntimeError(f"Simulator expected {stage!r}, got {got!r}, status {self.child.poll()}")
 
-    def turn(self, inference, fast=False):
-        return _turn((self,), inference, fast)
+    def turn(self, inference):
+        return _turn((self,), inference)
 
     def __enter__(self):
         return self
@@ -111,8 +109,8 @@ class PipelinedArena:
             self._workers = tuple(stack.enter_context(Arena(half, s)) for s in (seed, second))
             self._stack = stack.pop_all()
 
-    def turn(self, inference, fast=False):
-        return _turn(self._workers, inference, fast)
+    def turn(self, inference):
+        return _turn(self._workers, inference)
 
     def __enter__(self):
         return self

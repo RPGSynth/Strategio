@@ -28,7 +28,7 @@ static class Program
         return workers;
     }
 
-    // One mapped buffer, two small blocking pipe signals per batch. Each
+    // One mapped buffer and blocking pipe signals for each search phase. Each
     // side owns the buffer until it explicitly passes control to the other.
     static unsafe int Main(string[] args)
     {
@@ -47,6 +47,11 @@ static class Program
             Console.Error.WriteLine("Expected worker mode 'play' or 'duel'.");
             return 2;
         }
+        if (sims < 1)
+        {
+            Console.Error.WriteLine("Every move requires at least one search simulation.");
+            return 2;
+        }
         bool test = args[9] == "duel";
         int bytes = Encoder.Bytes(max, k);
         using var file = new FileStream(args[0], FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
@@ -62,7 +67,6 @@ static class Program
             output.Flush();
             return input.ReadByte();
         }
-        if (test && sims < 1) throw new ArgumentException("Evaluation requires at least one simulation.");
         var workers = CreateActors(batch, min, max, k, seed, plagueRate, test, squareOnly: args.Length == 11);
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = threads };
         byte* ptr = null;
@@ -89,21 +93,14 @@ static class Program
                 if (round == sims) actor.Commit(prediction, sims);
                 else actor.Observe((byte*)start + i * bytes, false);
             };
-            Action<int> fast = i => workers[i].Commit((float*)replies + i * (k + Actor.InfoSize), 0, direct: true);
             while (true)
             {
                 Parallel.For(0, batch, parallel, observe);
-                int command = Signal(test ? 'D' : 'R');
-                if (command == 'F' && args[9] == "play")
-                    Parallel.For(0, batch, parallel, fast);
-                else
+                if (Signal(test ? 'D' : 'R') != '.') return 0;
+                for (round = 0; round <= sims; round++)
                 {
-                    if (command != '.') return 0;
-                    for (round = 0; round <= sims; round++)
-                    {
-                        if (round > 0 && Signal('S') != '.') return 0;
-                        Parallel.For(0, batch, parallel, advance);
-                    }
+                    if (round > 0 && Signal('S') != '.') return 0;
+                    Parallel.For(0, batch, parallel, advance);
                 }
                 if (Signal('T') != '.') return 0;
             }

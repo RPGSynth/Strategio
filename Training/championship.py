@@ -56,7 +56,7 @@ def score_series(results, plague):
 
 
 def benchmark(a, inference, incumbent, seed):
-    """Both players get the same search budget on every decision, including fast training runs."""
+    """Both players get the same search budget on every decision."""
     fixed = copy(a)
     fixed.actors = max(2, min(256, a.actors - a.actors % 2))
     # The trainer makes no updates during a challenge. Keep the two sets of

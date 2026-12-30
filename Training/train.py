@@ -1,6 +1,7 @@
 """Train one shared policy/value network on real 1v1 Strategio games."""
 import argparse
 from contextlib import contextmanager
+from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import os
@@ -20,6 +21,7 @@ import monitor
 
 # This identifies game rules, independently of the evaluation method.
 EVAL_RULES = 12
+TRAINING_MODE = "alphago_zero"
 
 
 def arguments():
@@ -29,10 +31,8 @@ def arguments():
     p.add_argument("--minutes", type=float, default=120, help="Per-launch limit, 0 to disable. Both limits 0 runs until stopped.")
     p.add_argument("--actors", type=int, default=192, help="Parallel boards in a neural inference batch")
     p.add_argument("--threads", type=int, default=min(12, os.cpu_count() or 1))
-    p.add_argument("--sims", type=int, default=12, help="Tree simulations per searched move")
+    p.add_argument("--sims", type=int, default=16, help="Tree simulations on every move")
     p.add_argument("--pipeline", action="store_true", help="Overlap inference and search in two half-batches")
-    p.add_argument("--search-every", type=int, default=1,
-                   help="Average moves per full search. Other moves use the policy alone.")
     p.add_argument("--candidates", type=int, default=24)
     p.add_argument("--batch", type=int, default=512)
     p.add_argument("--replay", type=int, default=65536)
@@ -60,8 +60,8 @@ def arguments():
         p.error("Use 4..256 candidates, 1..512 simulations and 1..2048 actors.")
     if a.pipeline and a.actors % 2:
         p.error("Pipelined simulation needs an even actor count.")
-    if not 1 <= a.search_every <= 12 or a.games < 0:
-        p.error("Use a search interval of 1..12 and a nonnegative game target.")
+    if a.games < 0:
+        p.error("Use a nonnegative game target.")
     if min(a.threads, a.batch, a.save_every, a.log_every, a.lr) <= 0 or a.batch > a.replay:
         p.error("Positive sizes and a replay at least as large as the batch are required.")
     if a.actors * row_bytes(a) >= 2**31:
@@ -79,12 +79,14 @@ class Replay:
         self.pending = [[] for _ in range(a.actors)]
         self.pos = self.count = 0
 
-    def append(self, roots, visits, info, fast=False):
-        # A policy-only move provides a real outcome, never a search target.
-        # Both views point at private batch copies, not the shared simulator rows.
-        if not fast:
-            for i, episode in enumerate(self.pending):
-                episode.append((roots[i], visits[i], int(info[i, 0])))
+    def append(self, roots, visits, info):
+        # Validate the whole batch before committing any of its positions.
+        n = len(self.pending)
+        if (roots.shape != (n, self.x.shape[1]) or visits.shape != (n, self.pi.shape[1]) or
+                len(info) != n or (visits < 0).any() or not np.allclose(visits.sum(1), 1.0)):
+            raise ValueError("Every decision requires a normalized search visit distribution.")
+        for i, episode in enumerate(self.pending):
+            episode.append((roots[i], visits[i], int(info[i, 0])))
         labelled = 0
         for i in np.flatnonzero(info[:, 1]):
             episode = self.pending[i]
@@ -115,7 +117,7 @@ def backward(model, opt, samples, use_gpu):
     policy_loss = -(pi * logp).sum(1).mean()
     value_loss = (values - y).square().mean()
     entropy = -(logp.exp() * logp).sum(1).mean()
-    loss = policy_loss + value_loss - .015 * entropy
+    loss = policy_loss + value_loss
     loss.backward()
     norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
     return torch.stack((policy_loss, value_loss, entropy, norm)).detach()
@@ -155,17 +157,6 @@ class CudaUpdate:
             dst.copy_(src, non_blocking=True)
         self.graph.replay()
         return apply_gradients(self.opt, self.stats)
-
-
-def search_schedule(interval, seed):
-    """Jitter the search interval so the same seats and move numbers aren't always sampled."""
-    rng = random.Random(seed)
-    while True:
-        yield True
-        if interval > 1:
-            gap = interval + rng.randrange(-1, 2)
-            for _ in range(gap - 1):
-                yield False
 
 
 @contextmanager
@@ -303,6 +294,7 @@ def train(a):
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGTERM, interrupt)
     params = {k: v for k, v in vars(a).items() if k != "run"}
+    params.update(training_mode=TRAINING_MODE, search_every=1)
     (a.run / "config.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
     (a.run / "pid").write_text(str(os.getpid()))
     server = None
@@ -330,9 +322,25 @@ def train(a):
         replace(tmp, checkpoint)
         last_save = time.perf_counter()
 
+    # Bootstrap with the learner until the first champion. Only promotions
+    # can update the frozen network used to search the next self-play move.
+    player, player_step = inference, None
+
+    def update_player():
+        nonlocal player, player_step
+        champion = load_champion(a.run / "best.pt")
+        if player is inference:
+            frozen = deepcopy(model).eval().requires_grad_(False)
+            player = Inference(frozen, len(inference.inputs), row_bytes(a), device, use_graph)
+        # Copy into the tensors captured by the inference graph in place.
+        player.model.load_state_dict(champion["model"])
+        player_step = champion["counts"]["step"]
+        metrics["best_step"] = player_step
+
     def evaluate():
         challenge(a, inference, counts, metrics, save)
-
+        if metrics["best_step"] is not None and player_step != metrics["best_step"]:
+            update_player()
 
     def record(status):
         nonlocal mark, last
@@ -340,7 +348,7 @@ def train(a):
         rates = {k + "_s": round((counts[k] - last[k]) / max(.001, now - mark), 2)
                  for k in ("games", "moves", "nodes", "searched_moves", "updates")}
         row = dict(**counts, **metrics, **rates, game_rules=EVAL_RULES, status=status, actors=a.actors, sims=a.sims,
-                   search_every=a.search_every, pipeline=a.pipeline,
+                   search_every=1, training_mode=TRAINING_MODE, self_play_step=player_step, pipeline=a.pipeline,
                    device=label, elapsed=round(now-start+prior_time, 2),
                    utc=datetime.now(timezone.utc).isoformat(), replay=replay.count)
         with log.open("a", encoding="utf-8") as f:
@@ -351,21 +359,17 @@ def train(a):
         mark, last = now, counts.copy()
 
     seed = random.Random((a.seed << 32) + counts["step"]).randrange(2**30)
-    schedule = search_schedule(a.search_every, seed ^ 0x4F27D)
     simulator = PipelinedArena if a.pipeline else Arena
     try:
         if a.eval_every:
             evaluate()
+        elif (a.run / "best.pt").is_file():
+            update_player()
         record("running")
         with simulator(a, seed) as boards:
-            force_search = False
             while True:
-                search = next(schedule) or force_search
-                roots, pi, info = boards.turn(inference, fast=not search)
-                force_search = not search and info[:, 13].any()
-                if search and not np.allclose(pi.sum(1), 1.0):
-                    raise RuntimeError("Bad visit distribution")
-                labelled = replay.append(roots, pi, info, fast=not search)
+                roots, pi, info = boards.turn(player)
+                labelled = replay.append(roots, pi, info)
                 done = info[:, 1].astype(int)
                 endings = np.bincount(done, minlength=5)
                 completed = a.actors - int(endings[0])
@@ -375,16 +379,15 @@ def train(a):
                 counts["games"] += completed
                 counts["labelled_games"] += labelled
                 counts["moves"] += a.actors
-                if search:
-                    counts["searched_moves"] += a.actors
-                    metrics["search_depth"] = float(info[:, 12].mean())
+                counts["searched_moves"] += a.actors
+                metrics["search_depth"] = float(info[:, 12].mean())
                 counts["nodes"] += int(info[:, 11].sum())
                 counts["plague_games"] += int(info[done > 0, 2].sum())
                 counts["classic_games"] = counts["games"] - counts["plague_games"]
                 for i, key in enumerate(("seat0_wins", "seat1_wins", "ties", "plague_wins"), 1):
                     counts[key] += int(endings[i])
                 step = counts["step"]
-                if search and replay.count >= a.batch:
+                if replay.count >= a.batch:
                     samples = replay.sample(a.batch, device)
                     if use_graph:
                         if captured_update is None:
@@ -412,7 +415,7 @@ def train(a):
                     break
                 if a.eval_every and step % a.eval_every == 0:
                     evaluate()
-                if step % a.save_every == 0 or now-last_save >= 90 or (search and counts["updates"] == 1):
+                if step % a.save_every == 0 or now-last_save >= 90 or counts["updates"] == 1:
                     save()
                 if step % a.log_every == 0 or now-mark >= 5:
                     record("running")

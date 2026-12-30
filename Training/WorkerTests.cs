@@ -91,28 +91,104 @@ static class WorkerTests
         }
     }
 
-    static unsafe void CheckDirectPolicy()
+    static unsafe void CheckNeuralSearch()
     {
-        const int side = 8, k = 24;
+        const int k = 256;
+        var rng = new Random(231);
+        var game = new Match(new Rules { Width = 4, Height = 4, Players = 2, PlagueEnabled = false }, 37, 1);
+        float* prediction = stackalloc float[k + 2];
+        foreach (bool late in new[] { false, true })
+        {
+            if (late) Check(game.Pass() && game.Pass(), "reach second half");
+            var root = new Node(game, k, rng);
+            Check(root.Count >= 2 && root.Count < k, "test both valid and padded probabilities");
+            for (int i = 0; i < k; i++) prediction[i] = i < root.Count ? 0 : 100;
+            prediction[0] = 3;
+            prediction[1] = 1;
+            prediction[k] = .25f;
+            prediction[k + 1] = -.875f;
+            root.Evaluate(prediction);
+            Check(root.Priors[0] == .75f && root.Priors[1] == .25f && root.Priors.Length == root.Count,
+                "normalized legal model probabilities without root noise");
+            Check(root.Estimate == (game.Seat == 0 ? new Values(.25f, -.875f) : new Values(-.875f, .25f)),
+                "neural values stored in absolute seat order");
+            // A losing value for the first candidate must make PUCT visit
+            // the second one next, despite a 3:1 prior advantage.
+            for (int step = 0; step < 2; step++)
+            {
+                var leaf = root.Descend(rng, out int depth);
+                Check(depth == 1, "PUCT switches branches after a negative result");
+                for (int i = 0; i < k; i++) prediction[i] = i == 0 ? 1 : 0;
+                prediction[k] = prediction[k + 1] = -1;
+                leaf.Evaluate(prediction, rng);
+                if (!leaf.State.Finished) Check(leaf.Priors[0] == 1, "no exploration noise below root");
+                leaf.Backup();
+                Check(root.VisitsAt(step) == 1 && root.Visits == step + 1, "one visit per simulation");
+            }
+            Check(root.MostVisited() == 0, "first maximum wins a visit tie");
+            int seen = 0;
+            for (int t = 0; t < 64; t++) seen |= 1 << root.PlayIndex(rng);
+            Check(seen == (late ? 1 : 3), "sample early visits and choose the maximum late");
+        }
+    }
+
+    static unsafe void CheckRootNoise()
+    {
+        const int k = 8, trials = 2048;
+        var rng = new Random(742);
+        var game = new Match(new Rules { Width = 8, Height = 8, Players = 2 }, 412);
+        var root = new Node(game, k, rng);
+        Check(root.Count == k, "full root for noise test");
+        float* prediction = stackalloc float[k + 2];
+        new Span<float>(prediction, k + 2).Clear();
+        prediction[0] = 1;
+        var means = new double[k];
+        double squares = 0;
+        for (int t = 0; t < trials; t++)
+        {
+            root.Evaluate(prediction, rng);
+            double sum = 0;
+            for (int i = 0; i < k; i++)
+            {
+                double component = 4 * (double)root.Priors[i] - (i == 0 ? 3 : 0);
+                Check(component >= 0, "root retains 75 percent of its neural prior");
+                means[i] += component;
+                squares += component * component;
+                sum += component;
+            }
+            Check(Math.Abs(sum - 1) < 1e-6, "normalized root noise");
+        }
+        // For a symmetric Dirichlet, E[sum x_i²] = (1 + alpha)/(1 + k*alpha).
+        Check(means.All(x => Math.Abs(x / trials - 1d / k) < .02) &&
+            Math.Abs(squares / trials - 1.3 / (1 + .3 * k)) < .02, "symmetric Dirichlet alpha .3");
+        root.Evaluate(prediction);
+        Check(root.Priors[0] == 1 && root.Priors[1] == 0, "no noise on an evaluation root");
+    }
+
+    static unsafe void CheckSearchProtocol()
+    {
+        const int side = 8, k = 16;
+        Check(Actor.InfoSize == 13, "shared reply has thirteen metadata fields");
         var actor = new Actor(678, side, side, k, 1);
         byte* row = stackalloc byte[Encoder.Bytes(side, k)];
-        short* moves = (short*)(row + Encoder.Globals * 4);
-        float* output = stackalloc float[k + Actor.InfoSize];
-        for (int turn = 0; turn < 48; turn++)
+        float* reply = stackalloc float[k + Actor.InfoSize + 1];
+        for (int i = 0; i < k; i++) reply[i] = 1;
+        reply[k] = reply[k + 1] = 0;
+        reply[k + Actor.InfoSize] = 42;
+        actor.Observe(row, true);
+        actor.Accept(reply, true);
+        foreach (int budget in new[] { 0, 1 })
         {
-            if (turn == 24) actor = new Actor(679, side, side, k, 0);
-            actor.Observe(row, true);
-            int last = 0;
-            while (last + 1 < k && moves[(last + 1) * Encoder.ActionShorts + 5] != 0) last++;
-            short* selected = moves + last * Encoder.ActionShorts;
-            int kind = selected[23] != 0 ? 4 : selected[9] != 0 ? 3 : selected[8] != 0 ? 2 : selected[7] != 0 ? 1 : 0;
-            // Put all legal mass on the last candidate. Padded logits must
-            // never participate, even when reusing the previous turn's row.
-            for (int i = 0; i < k; i++) output[i] = i < last ? 0 : i == last ? 1 : 100;
-            actor.Commit(output, 0, direct: true);
-            Check(output[k + 10] == kind && output[k + 11] == 1 && output[k + 12] == 0, "direct policy metadata");
-            for (int i = 0; i < k; i++) Check(output[i] == 0, "direct policy has no visit target");
+            bool rejected = false;
+            try { actor.Commit(reply, budget); }
+            catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "cannot commit without the requested simulations");
         }
+        actor.Observe(row, false);
+        actor.Accept(reply, false);
+        actor.Commit(reply, 1);
+        Check(reply[k + 11] == 2 && reply[k + 12] == 1 && reply[k + Actor.InfoSize] == 42,
+            "one-simulation result stays inside its reply row");
     }
 
     static unsafe void CheckPairedEvaluation()
@@ -139,7 +215,7 @@ static class WorkerTests
         }
 
         // Identical model replies on both sides must give identical trees,
-        // including root randomness, skipped seats and simulated outbreaks.
+        // including sampled candidates, skipped seats and simulated outbreaks.
         var actors = Program.CreateActors(4, side, side, k, 301, .5, true);
         var kinds = new int[k];
         for (int i = 0; i < actors.Length; i += 2)
@@ -225,14 +301,10 @@ static class WorkerTests
     {
         CheckConversion();
         CheckAutomaticDeals();
-        CheckDirectPolicy();
+        CheckNeuralSearch();
+        CheckRootNoise();
+        CheckSearchProtocol();
         CheckPairedEvaluation();
-        // With cooled visits 3:2, a rounded-up float draw left a residual
-        // of 4.77e-7 after both weights were subtracted, aborting training.
-        float[] tail = { 0, MathF.Pow(3, 2.5f), MathF.Pow(2, 2.5f), 0 };
-        Check(Node.SampleVisits(tail, Math.BitDecrement(1d)) == 2, "visit sampler upper endpoint");
-        Check(Node.SampleVisits(tail, 0) == 1, "visit sampler lower endpoint");
-        Check(Node.SampleVisits(new float[] { 1, 0, 1 }, .5) == 2, "visit sampler zero-weight gap");
         const int side = 16, k = 16, sims = 8;
         byte* row = stackalloc byte[Encoder.Bytes(side, k)];
         float* globals = (float*)row;
@@ -387,7 +459,10 @@ static class WorkerTests
             }
             int sign = game.Map.Scores[0].CompareTo(game.Map.Scores[1]);
             bool lost = plague && game.Map.Scores.Max() <= game.Map.PlagueScore;
-            Check(Values.Terminal(game) == (lost ? new Values(-1, -1) : new Values(sign, -sign)), "terminal returns");
+            var terminal = new Node(game, k, rng);
+            terminal.Evaluate(null);
+            Check(terminal.Estimate == (lost ? new Values(-1, -1) : new Values(sign, -sign)) &&
+                terminal.Priors.IsEmpty, "terminal leaf ignores predictions and scores both seats exactly");
             if (lost && game.Map.Scores.Sum() > game.Map.PlagueScore) leaderLosses++;
             if (lost) losses++;
             else if (sign != 0) wins++;

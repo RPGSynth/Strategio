@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 
-from arena import Arena, PipelinedArena, row_bytes
+from arena import INFO_SIZE, Arena, PipelinedArena, row_bytes
 
 
 def settings(actors):
@@ -52,33 +52,28 @@ class PipelineTests(unittest.TestCase):
                     np.testing.assert_array_equal(roots[::2], roots[1::2])
                     self.assertEqual(info[:, 2].sum(), args.actors // 2)
 
-    def test_short_games_request_search_before_finishing(self):
+    def test_every_decision_has_search_targets(self):
         args = settings(32)
         args.max_side = 8
         predictor = Predictions(args)
-        labelled = np.zeros(args.actors, bool)
-        required = False
-        requested = finished = 0
+        finished = 0
         with PipelinedArena(args, 721) as arena:
-            for step in range(120):
+            for _ in range(40):
                 predictor.calls.clear()
-                search = step % 13 == 0 or required
-                _, _, info = arena.turn(predictor, fast=not search)
-                if search:
-                    labelled[:] = True
-                done = info[:, 1] > 0
-                self.assertTrue(labelled[done].all())
-                finished += done.sum()
-                labelled[done] = False
-                required = info[:, 13].any()
-                requested += int(required)
-        self.assertGreater(finished, 200)
-        self.assertGreater(requested, 0)
+                roots, pi, info = arena.turn(predictor)
+                self.assertEqual(len(predictor.calls), 2 * (1 + args.sims))
+                self.assertEqual(roots.shape, (args.actors, row_bytes(args)))
+                self.assertEqual(info.shape, (args.actors, 13))
+                self.assertTrue((info[:, 12] >= 1).all())
+                np.testing.assert_allclose(pi.sum(1), 1)
+                np.testing.assert_allclose(pi * args.sims, np.rint(pi * args.sims))
+                finished += np.count_nonzero(info[:, 1])
+        self.assertGreater(finished, args.actors)
 
     def test_same_observations_and_results(self):
         # The second half of the larger batch crosses the signed seed boundary.
-        for actors, seed, mixed in ((2, 3419, False), (10, 2**31 - 32769, True)):
-            with self.subTest(actors=actors, mixed=mixed):
+        for actors, seed in ((2, 3419), (10, 2**31 - 32769)):
+            with self.subTest(actors=actors):
                 args = settings(actors)
                 full, half = Predictions(args), Predictions(args)
                 completed = np.zeros(actors, bool)
@@ -87,24 +82,18 @@ class PipelineTests(unittest.TestCase):
                     for turn in range(36):
                         full.calls.clear()
                         half.calls.clear()
-                        fast = mixed and turn % 3 != 0
-                        expected = single.turn(full, fast=fast)
-                        actual = pipeline.turn(half, fast=fast)
+                        expected = single.turn(full)
+                        actual = pipeline.turn(half)
                         if turn == 0:
                             first = actual
                             snapshot = tuple(a.copy() for a in actual)
                         for a, b in zip(expected, actual):
                             self.assertTrue(b.flags.c_contiguous)
                             np.testing.assert_array_equal(a, b)
-                        self.assertEqual(len(half.calls), 2 if fast else 2 * (1 + args.sims))
-                        if fast:
-                            np.testing.assert_array_equal(actual[0], full.calls[0][:1])
-                            self.assertFalse(actual[1].any())
-                            self.assertTrue((actual[2][:, 11] == 1).all())
-                            self.assertTrue((actual[2][:, 12] == 0).all())
-                        else:
-                            np.testing.assert_array_equal(actual[0], full.calls[0])
-                            np.testing.assert_allclose(actual[1].sum(1), 1)
+                        self.assertEqual(len(full.calls), 1 + args.sims)
+                        self.assertEqual(len(half.calls), 2 * len(full.calls))
+                        np.testing.assert_array_equal(actual[0], full.calls[0])
+                        np.testing.assert_allclose(actual[1].sum(1), 1)
                         for j, all_rows in enumerate(full.calls):
                             left, right = half.calls[2*j:2*j+2]
                             np.testing.assert_array_equal(left, all_rows[:actors//2])
@@ -114,10 +103,10 @@ class PipelineTests(unittest.TestCase):
                 for saved, original in zip(first, snapshot):
                     np.testing.assert_array_equal(saved, original)
 
-    def test_fast_turn_then_search(self):
-        # An F response to R jumps straight to T. Exercise the exact interleaving
-        # with scripted pipes so this test also works against older binaries.
+    def test_full_search_protocol_every_turn(self):
+        # Root, one request per simulation, then the turn result on each lane.
         args = settings(6)
+        stages = [b'R'] + [b'S'] * args.sims + [b'T']
         for cls, lanes in ((Arena, 1), (PipelinedArena, 2)):
             with self.subTest(arena=cls.__name__):
                 events = []
@@ -127,32 +116,48 @@ class PipelineTests(unittest.TestCase):
                     lane = len(processes)
                     process = MagicMock()
                     processes.append(process)
-                    process.stdout.read.side_effect = [b'R', b'T', b'R', b'S', b'S', b'S', b'T']
+                    process.stdout.read.side_effect = stages * 2
                     process.stdin.write.side_effect = lambda msg: events.append((lane, msg))
                     return process
 
                 net = MagicMock()
                 net.predict.return_value = np.ones((args.actors // lanes, args.candidates + 2), np.float32)
                 with patch("arena.subprocess.Popen", side_effect=start), cls(args, 17) as boards:
-                    roots, pi, info = boards.turn(net, fast=True)
-                    self.assertEqual(roots.shape, (1, row_bytes(args)))
-                    self.assertEqual(pi.shape, (args.actors, args.candidates))
-                    self.assertFalse(pi.any())
-                    self.assertEqual(info.shape, (args.actors, 14))
-                    self.assertEqual(net.predict.call_count, lanes)
-                    self.assertEqual(boards.turn(net)[0].shape, (args.actors, row_bytes(args)))
-                    self.assertEqual(net.predict.call_count, lanes * (args.sims + 2))
-                commands = [b'F', b'.'] + [b'.'] * (args.sims + 2)
-                self.assertEqual(events, [(lane, msg) for msg in commands for lane in range(lanes)])
+                    for turn in (1, 2):
+                        roots, pi, info = boards.turn(net)
+                        self.assertEqual(roots.shape, (args.actors, row_bytes(args)))
+                        self.assertEqual(pi.shape, (args.actors, args.candidates))
+                        self.assertEqual(info.shape, (args.actors, INFO_SIZE))
+                        self.assertEqual(net.predict.call_count, turn * lanes * (1 + args.sims))
+                self.assertEqual(events, [(lane, b'.') for _ in stages * 2 for lane in range(lanes)])
                 for child in processes:
                     child.stdin.close.assert_called_once()
                     child.wait.assert_called_once()
+
+    def test_worker_cannot_skip_simulations(self):
+        args = settings(2)
+        with patch("arena.subprocess.Popen") as start, Arena(args, 17) as worker:
+            start.return_value.stdout.read.side_effect = [b'R', b'T']
+            net = MagicMock()
+            net.predict.return_value = np.ones((args.actors, args.candidates + 2), np.float32)
+            with self.assertRaises(RuntimeError):
+                worker.turn(net)
 
     def test_invalid_batch(self):
         with patch("arena.Arena") as start:
             for count in (0, 1, 3):
                 with self.assertRaises(ValueError):
                     PipelinedArena(settings(count), 1)
+            start.assert_not_called()
+
+    def test_positive_simulations_required_before_worker_starts(self):
+        args = settings(2)
+        with patch("arena.subprocess.Popen") as start:
+            for cls in (Arena, PipelinedArena):
+                for sims in (0, -1):
+                    args.sims = sims
+                    with self.subTest(arena=cls.__name__, sims=sims), self.assertRaises(ValueError):
+                        cls(args, 17)
             start.assert_not_called()
 
     def test_partial_startup_closes_first_worker(self):

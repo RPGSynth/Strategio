@@ -41,6 +41,7 @@ class _Run:
         self.cursor = 0
         self.modified = None
         self.rules = None
+        self.mode = None
 
     def _tail(self):
         with (self.path / "metrics.jsonl").open("rb") as f:
@@ -63,11 +64,15 @@ class _Run:
                 except (ValueError, UnicodeError):
                     continue
                 if isinstance(row, dict) and "step" in row:
-                    # Checkpoints retain lifetime counters. Keep the chart and
-                    # recent win rates within one set of rules across resumes.
+                    # Checkpoints retain lifetime counters. Start a new window
+                    # when the self-play policy changes, even under the same
+                    # game rules. Paired championship results remain comparable.
                     rules = row.get("game_rules", row.get("eval_rules"))
-                    if rules != self.rules:
+                    mode = (row.get("training_mode"), row.get("search_every", 1))
+                    if rules != self.rules or mode != self.mode or (self.rows and row["step"] < self.rows[-1]["step"]):
                         self.rows.clear()
+                        self.mode = mode
+                    if rules != self.rules:
                         self.challenges.clear()
                         self.rules = rules
                     self.rows.append(row)
@@ -96,7 +101,8 @@ class _Run:
             recent = {}
             if self.rows:
                 first, last = self.rows[0], self.rows[-1]
-                for key in ("seat0_wins", "seat1_wins", "plague_wins", "ties", "classic_games", "plague_games"):
+                for key in ("seat0_wins", "seat1_wins", "plague_wins", "ties", "classic_games", "plague_games",
+                            "moves", "searched_moves", "games", "labelled_games"):
                     recent[key] = last.get(key, 0) - first.get(key, 0)
             evaluation = self.challenges[-1].get("eval_win") if self.challenges else None
             return json.dumps(dict(rows=list(self.rows), sample=sample, age=age, challenges=list(self.challenges),
@@ -193,6 +199,9 @@ svg{width:100%;display:block}
 .keys{display:grid;grid-template-columns:repeat(4,1fr);margin:0;gap:4px}
 .keys dd{font-size:21px}
 .small{font-size:13px;color:var(--muted)}
+.mode{flex-wrap:wrap;gap:6px;margin-bottom:12px}
+#search{color:var(--mint);font-weight:600}
+#coverage{margin-top:5px}
 .arena .row{flex-wrap:wrap}
 .arena .keys{margin:14px 0}
 #champion{color:var(--gold);font-weight:600}
@@ -209,7 +218,7 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
  .keys dd{font-size:18px}.gem{width:11px;height:11px}select{font-size:13px}.board{min-height:240px}}
 </style></head>
 <body><main>
-<header><div class="title"><h1>Strategio</h1><span class="tag">Self-play</span></div>
+<header><div class="title"><h1>Strategio</h1><span class="tag" id="method">Self-play</span></div>
 <div class="status"><span id="state">Waiting for trainer</span><span id="elapsed"></span></div></header>
 <div class="layout">
 <div class="left">
@@ -237,7 +246,9 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 </div>
 </section></div>
 <div class="right">
-<section><dl class="stats">
+<section>
+<div class="row mode"><span id="search">Waiting for search settings</span><span class="small">Lifetime totals</span></div>
+<dl class="stats">
 <div><dt>Games</dt><dd id="games">—</dd><small id="games_s">Games/s</small><small id="games_avg"></small></div>
 <div><dt>Moves</dt><dd id="moves">—</dd><small id="moves_s">Moves/s</small>
 <small id="searched_moves_s" title="Moves with a full tree search each second"></small></div>
@@ -265,6 +276,7 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 <div style="--tile:var(--gold)"><dt><i class="gem"></i>Shared</dt><dd id="ties">—</dd></div>
 </dl>
 <div id="mix" class="sub">Classic and Plague games</div>
+<div id="coverage" class="small"></div>
 </section></div></div>
 <footer><span id="config">Local training monitor</span><span id="updated"></span></footer>
 </main>
@@ -290,15 +302,16 @@ function showChallenge(last) {
   $("decision").dataset.promoted=String(!!c.eval_promoted);
 }
 
-// Keep loss and evaluation history across resumes. Rate charts and averages
-// start at this launch's first record, which has zero moves per second.
+// Rate charts and averages start at this launch's first record, which
+// has zero moves per second. Championship history spans launches.
 function currentRates(history) {
   let first=history.length-1;
   while(first>0) {
     const r=history[first], prev=history[first-1];
     if((prev.status && prev.status!=="running") || r.moves_s===0 || r.step<=prev.step ||
        r.elapsed<=prev.elapsed || r.games<prev.games || r.moves<prev.moves ||
-       (r.search_every??1)!==(prev.search_every??1) || !!r.pipeline!==!!prev.pipeline ||
+       r.training_mode!==prev.training_mode || (r.search_every??1)!==(prev.search_every??1) ||
+       !!r.pipeline!==!!prev.pipeline ||
        r.sims!==prev.sims || r.actors!==prev.actors)break;
     first--;
   }
@@ -419,10 +432,18 @@ function display(state) {
   });
   set("mix",fmt(recent.classic_games)+" classic  ·  "+fmt(recent.plague_games)+" with Plague"+
     (recent.plague_games?"  ·  "+fmt(recent.plague_wins*100/recent.plague_games)+"% Plague wins":""));
+  const full=r.training_mode==="alphago_zero";
+  set("method",full?"AlphaGo Zero · Self-play":"Self-play");
+  set("coverage",full && recent.moves ?
+    fmt(recent.searched_moves)+" of "+fmt(recent.moves)+" decisions searched"+
+    (recent.games?"  ·  "+fmt(recent.labelled_games)+" of "+fmt(recent.games)+" games labelled":"") : "");
   const config=[r.device,fmt(r.actors)+" actors"];
   if(r.pipeline)config.push("Pipelined");
-  if(r.search_every>1)config.push(fmt(r.sims)+" simulations per searched move","≈ 1 in "+fmt(r.search_every)+" moves searched");
-  else config.push(fmt(r.sims)+" simulations per move");
+  if(full)config.push(Number.isFinite(r.self_play_step)?
+    "Champion at step "+fmt(r.self_play_step)+" plays both sides":"Learner plays both sides");
+  const sims=fmt(r.sims)+(r.sims===1?" simulation":" simulations");
+  if(r.search_every>1)set("search",sims+" · ≈ 1 in "+fmt(r.search_every)+" moves searched");
+  else set("search","Full search · "+sims+" per new decision");
   set("config",config.join("   ·   "));
   set("updated",r.utc?"Updated "+new Date(r.utc).toLocaleTimeString():"");
 }

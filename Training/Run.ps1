@@ -3,18 +3,14 @@ param(
     [string]$Python = 'python',
     [string]$Run = (Join-Path $PSScriptRoot 'runs\duels'),
     [int]$Games = 1000000, [int]$Minutes = 120,
-    [int]$Actors = 256, [int]$Threads = 12, [int]$Sims = 16,
-    [int]$Seed = 3419, [ValidateRange(1,12)][int]$SearchEvery = 1,
-    [switch]$Pipeline, [switch]$Turbo, [switch]$SquareOnly,
+    [int]$Actors = 512, [int]$Threads = 12, [ValidateRange(1,512)][int]$Sims = 16,
+    [int]$Seed = 3419,
+    [int]$EvalEvery = 1000, [int]$SaveEvery = 500, [int]$LogEvery = 50,
+    [switch]$Pipeline, [switch]$SquareOnly,
     [int]$MinSide = 8, [int]$MaxSide = 20, [int]$Port = 8756,
     [switch]$Background
 )
 $ErrorActionPreference = 'Stop'
-if ($Turbo) {
-    if (!$PSBoundParameters.ContainsKey('Actors')) { $Actors = 512 }
-    if (!$PSBoundParameters.ContainsKey('SearchEvery')) { $SearchEvery = 12 }
-    $Pipeline = $true
-}
 $Run = [System.IO.Path]::GetFullPath($Run)
 $checkpoint = Join-Path $Run 'latest.pt'
 $log = Join-Path $Run 'metrics.jsonl'
@@ -54,9 +50,8 @@ if ((Test-Path -LiteralPath $checkpoint) -and (Test-Path -LiteralPath $config)) 
 if ($LASTEXITCODE) { throw 'Failed to build the simulation worker.' }
 $arguments = @('-u','train.py','--run',$Run,'--games',$Games,'--minutes',$Minutes,'--actors',$Actors,
                '--sims',$Sims,'--threads',$Threads,'--min-side',$MinSide,'--max-side',$MaxSide,
-               '--port',$Port,'--seed',$Seed,'--search-every',$SearchEvery,
-               '--eval-every',(1000 * $SearchEvery),'--save-every',(500 * [Math]::Min(4,$SearchEvery)),
-               '--log-every',(50 * [Math]::Min(4,$SearchEvery)))
+               '--port',$Port,'--seed',$Seed,'--eval-every',$EvalEvery,
+               '--save-every',$SaveEvery,'--log-every',$LogEvery)
 if ($Pipeline) { $arguments += '--pipeline' }
 if ($SquareOnly) { $arguments += '--square-only' }
 if ($Mode -eq 'Evaluate') { $arguments += '--evaluate' }

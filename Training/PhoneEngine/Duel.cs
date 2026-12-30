@@ -109,14 +109,14 @@ sealed class Duel
         if (leaf == null || prediction == null || prediction.Length != k + 2 ||
             !prediction.All(float.IsFinite) || prediction.Take(k).Any(p => p < 0) ||
             prediction.Take(leaf.Count).Sum() <= 0) return Error("Invalid search prediction.");
-        fixed (float* scores = prediction) leaf.Evaluate(scores, rng, training: true);
+        fixed (float* scores = prediction) leaf.Evaluate(scores);
         if (leaf != candidates) leaf.Backup();
         while (remaining > 0)
         {
             remaining--;
             leaf = candidates.Descend(rng, out _);
             if (!leaf.State.Finished) return Observation(leaf);
-            leaf.Evaluate(null, rng, training: true);
+            leaf.Evaluate(null);
             leaf.Backup();
         }
         leaf = null;
