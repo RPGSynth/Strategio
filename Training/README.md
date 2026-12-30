@@ -33,6 +33,39 @@ The [local dashboard](http://127.0.0.1:8756/) works while training runs. It show
 
 Use a different directory to start from scratch. Increase the lifetime target to keep training a completed network. A batch can cross the game target by up to one game per actor. No scheduled tasks are installed.
 
+## Play the best policy on a phone
+
+Run a benchmark first so the training directory contains `best.pt`. The game server uses the same Python environment with one extra dependency. From the repository root on Windows, these commands start a local game and print your private address.
+
+```powershell
+python -m pip install "waitress>=3.0.2,<4"
+.\Training\Phone.ps1
+.\Training\Phone.ps1 -Mode Link
+```
+
+For remote play, start the game with the optional [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) flag. This sends the game traffic through Cloudflare and creates a temporary public address. Stop the local instance first if one is already running.
+
+```powershell
+.\Training\Phone.ps1 -Cloudflared 'C:\path\to\cloudflared.exe'
+.\Training\Phone.ps1 -Mode Link
+```
+
+Open the **entire link**, including its private key, on the phone. Keep it private. Anyone with the key can play and see the dashboard. The address can take several minutes to resolve. If the browser opens the locked screen, paste the full link into the key box. The browser removes the key from the address bar after connecting and stores it on that device. The public page contains only the game interface. Game requests require the key, and the server has no routes for downloads, training controls, or weights.
+
+- Choose each side from 8 to 20, switch the Plague on or off, then press **Play Crimson**. The first player is randomized. Tap a shape, rotate or flip it, tap the board to preview, then confirm. Tactics include Scout, which spends a shape to show both exact scores. The AI sees the scores for free.
+- **Refresh policy** loads the highest benchmark scorer from `best.pt` without resetting the match. The next computer move uses the loaded weights. A new duel also reloads the leader. All sessions on this server share that policy. Crimson ranks up to 96 sampled legal actions with a single CPU policy evaluation. The displayed benchmark is the trainer's credit against its fixed random builder, with half credit for shared wins.
+- **Sync** recovers the current position if a connection drops. The last eight browser sessions are held in memory. Restarting the server clears them and rotates the key. It also changes the address for remote play.
+- To close the game and tunnel, use `.\Training\Phone.ps1 -Mode Stop`. This leaves the trainer running. The server ends automatically after 12 hours by default. Set `-Hours` from 1 to 48 at launch. The PC must stay awake and connected. The game also works with a finished run.
+- Use `-Run` for another experiment or `-Python` for a specific interpreter. The launcher accepts `-Packages` for an isolated Waitress install. The temporary link and service logs are in the run's ignored `phone` directory. Never commit this directory or share its files.
+
+To verify the game locally, run the following tests with the phone dependencies available. They use isolated matches and temporary weights.
+
+```powershell
+dotnet build Training/PhoneEngine -c Release
+python Training/PhoneEngine/test_duel.py
+python Training/test_phone.py
+```
+
 ## How learning works
 
 - Each game randomizes the deal, opener, dimensions and Plague setting. Half of boards are deliberately square. The rest draw their dimensions independently. The default Plague probability is 50%. The simulator enforces the game's board limits, including a minimum side of 8 with Plague.

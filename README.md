@@ -79,6 +79,8 @@ Fractions count exactly for ranking, with up to two decimals shown on screen. Wh
 
 [Run the 1v1 self-play trainer](Training/README.md) to learn on randomized boards with and without the Plague. Both agents see scores and territory for free. The local dashboard shows a sampled match, learning curves and progress against a random builder. Training runs separately from the playable app.
 
+[Challenge the best saved policy on your phone](Training/README.md#play-the-best-policy-on-a-phone). The dashboard supports 1v1 boards from 8 × 8 to 20 × 20, optional Plague play, touch previews and midgame policy refresh.
+
 ## Build on Windows
 
 The Windows player uses .NET 8, WinForms and Direct3D 11. Install a .NET 8-compatible SDK and the Windows SDK with fxc.exe. Run these commands in PowerShell at the repository root.

@@ -58,3 +58,6 @@ Training/runs/
 Training/.venv/
 Training/__pycache__/
 Training/*.pt
+!Training/PhoneEngine/PhoneEngine.csproj
+Training/PhoneEngine/bin/
+Training/PhoneEngine/__pycache__/
