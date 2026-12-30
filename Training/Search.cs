@@ -148,11 +148,26 @@ sealed class Node
         // Sample visit counts, cooling in the second half of a match.
         float power = State.Turn * 2 < State.TotalTurns ? 1f : 2.5f;
         Span<float> weights = stackalloc float[Count];
-        float sum = 0;
-        for (int i = 0; i < Count; i++) sum += weights[i] = MathF.Pow(VisitsAt(i), power);
-        float threshold = (float)rng.NextDouble() * sum;
-        for (int i = 0; i < Count; i++) if ((threshold -= weights[i]) <= 0 && weights[i] > 0) return i;
-        throw new InvalidOperationException("Empty search policy");
+        for (int i = 0; i < Count; i++) weights[i] = MathF.Pow(VisitsAt(i), power);
+        return SampleVisits(weights, rng.NextDouble());
+    }
+
+    internal static int SampleVisits(ReadOnlySpan<float> weights, double draw)
+    {
+        // A draw just below 1 can round to 1 in float. Accumulate in the
+        // same order twice so subtractive rounding never loses the tail.
+        double total = 0;
+        int last = -1;
+        for (int i = 0; i < weights.Length; i++)
+        {
+            if (weights[i] > 0) last = i;
+            total += weights[i];
+        }
+        if (last < 0 || !double.IsFinite(total)) throw new InvalidOperationException("Invalid search policy");
+        double threshold = draw * total, cumulative = 0;
+        for (int i = 0; i < last; i++)
+            if (threshold < (cumulative += weights[i])) return i;
+        return last;
     }
 }
 

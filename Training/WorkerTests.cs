@@ -11,6 +11,12 @@ static class WorkerTests
 
     public static unsafe int Run()
     {
+        // With cooled visits 3:2, a rounded-up float draw left a residual
+        // of 4.77e-7 after both weights were subtracted, aborting training.
+        float[] tail = { 0, MathF.Pow(3, 2.5f), MathF.Pow(2, 2.5f), 0 };
+        Check(Node.SampleVisits(tail, Math.BitDecrement(1d)) == 2, "visit sampler upper endpoint");
+        Check(Node.SampleVisits(tail, 0) == 1, "visit sampler lower endpoint");
+        Check(Node.SampleVisits(new float[] { 1, 0, 1 }, .5) == 2, "visit sampler zero-weight gap");
         const int side = 16, k = 16, sims = 8;
         byte* row = stackalloc byte[Encoder.Bytes(side, k)];
         float* globals = (float*)row;
