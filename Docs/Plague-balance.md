@@ -1,6 +1,33 @@
-# Plague balance in Strategio 3.1
+# Plague balance in Strategio 4
 
-> Historical results for version 3.1. Version 4 caps outbreaks at three tiles, gives black pieces territory, and makes attacks and shields consume a placement and the next turn. Use the [current measurement script](../Training/README.md#checkpoints-and-benchmarks) to evaluate a version 4 policy.
+Each scheduled turn gives the Plague a chance to place one black shape of up to three tiles. It scores its black squares and can also win empty territory. A siege or shield places a shape and costs the player's next turn. Losing that turn often leaves the players unable to beat the Plague, even when the attack helps one of them lead the other.
+
+## What lookahead changed on the phone
+
+The same step 4,000 network played both seats on 125 fresh deals per size. Each deal was played twice with the same starting seed and a limit of 24 candidate actions per position. One run chose the highest policy score directly. The second used the phone game's 16 simulations per move. The two runs had the same game rules and weights. Once play diverged, later positions and sampled candidates could differ.
+
+| Board | Plague wins without search | Plague wins with search | Sieges per game without search | Sieges per game with search |
+| --- | ---: | ---: | ---: | ---: |
+| 8 × 8 | 66/125 (52.8%) | 34/125 (27.2%) | 3.54 | 2.78 |
+| 12 × 12 | 88/125 (70.4%) | 53/125 (42.4%) | 6.01 | 4.76 |
+| 20 × 20 | 109/125 (87.2%) | 54/125 (43.2%) | 16.70 | 14.17 |
+
+On 20 × 20, lookahead raised the players' combined average from 1.199 to 1.453 points per scheduled turn. The Plague also benefited, rising from 1.374 to 1.459 points per turn. Its latter score included 1.342 points in black tiles and 0.117 in captured territory. Five of its 54 wins came from equal totals.
+
+These results describe one early checkpoint. Future networks and human players can behave differently. To repeat the comparison, use [the phone engine and dependencies](../Training/README.md#watch-or-play-the-best-policy-on-a-phone). Keep the same checkpoint for both runs. The measurement tool uses its own match worker and leaves active games and training alone.
+
+```powershell
+dotnet build Training/PhoneEngine -c Release
+Copy-Item Training/runs/duels/best.pt Training/runs/comparison.pt
+python Training/measure_plague.py --checkpoint Training/runs/comparison.pt --games 125 --seed 418320 --boards 20x20 12x12 8x8 --simulations 0
+python Training/measure_plague.py --checkpoint Training/runs/comparison.pt --games 125 --seed 418320 --boards 20x20 12x12 8x8 --simulations 16
+```
+
+---
+
+# Historical results for Strategio 3.1
+
+The remaining sections describe the older rules and model format. Run their commands with the corresponding older source and checkpoints.
 
 ## Why the Plague won more often on wide boards
 

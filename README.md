@@ -44,7 +44,7 @@ The Plague still places at most one shape per turn. It sometimes samples extra s
 
 **When both sides exceed 10 squares**, the Plague favours smaller shapes as the shorter side grows, up to 20 squares across. If a siege removes at least two rival player tiles, that response and the following response favour smaller shapes even more. Breaking a shield or removing a single tile does not trigger this effect. Consecutive effects never stack.
 
-The [earlier balance study](Docs/Plague-balance.md) explains the wide-board adjustment in version 3.1. The new growth cap, black territory and placement costs change those odds.
+The [balance study](Docs/Plague-balance.md) compares the new phone AI with and without lookahead on 375 deals and explains the earlier wide-board adjustment.
 
 ## Tactics
 
