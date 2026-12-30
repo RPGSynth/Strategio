@@ -17,7 +17,7 @@ namespace Strategio
     // keyboard shortcuts and hit tests use the same 1600 x 900 space.
     public sealed partial class Table
     {
-        enum Dialog { None, People, Length, Help, Pause, Abandon, Results, Pass }
+        enum Dialog { None, People, Length, Help, Pause, Abandon, Results, Pass, Consent, Scout, Tactics }
         readonly Canvas c;
         readonly string[] names = (string[])Titles.Clone();
         public readonly Rules Options = new Rules();
@@ -84,7 +84,10 @@ namespace Strategio
         void Start()
         {
             FinishEditing();
-            Game = new Match(Options, Seed ?? Guid.NewGuid().GetHashCode());
+            int seed = Seed ?? Guid.NewGuid().GetHashCode();
+            int seats = Options.Validated().Players;
+            int first = Game != null && Game.Finished ? (Game.OpeningSeat + 1) % seats : Match.DrawOpeningSeat(seed, seats);
+            Game = new Match(Options, seed, first);
             SaveSettings?.Invoke();
             Open(Dialog.None);
             ResetView();
@@ -180,6 +183,13 @@ namespace Strategio
             Symbol(new Point(535, 568), "edit", 19, roster ? Gold : Muted);
             if (Hit(roster)) Open(Dialog.People);
 
+            int recommend = (int)Ceiling(Sqrt(25 * Options.Players));
+            if (Options.Width * Options.Height < 25 * Options.Players && Options.Players > 1)
+            {
+                bool expand = Hover(x, 603, w, 44);
+                c.Text("Short game. Try " + recommend + " × " + recommend + " for more turns.", mid, 625, 17, expand ? Pale : Gold, Bold, .5f);
+                if (Hit(expand)) { Options.Width = Options.Height = recommend; Options.Rounds = 0; }
+            }
             if (Button(x, 650, w, 73, "Start match", true, "arrow")) Start();
             bool help = Hover(x, 752, 213, 50);
             Symbol(new Point(x + 33, 777), "book", 22, help ? Gold : Muted);

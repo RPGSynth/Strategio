@@ -8,8 +8,18 @@ namespace Strategio
     {
         public const int Minimum = 4, Maximum = 64, MaxSeats = 16;
         public int Width = 16, Height = 16, Players = 4, Rounds;
-        // The recovered scene dealt 75 shapes for 25 x 25. Deal whole rounds.
-        public int Deal => Rounds == 0 ? Math.Max(1, (int)Math.Round(0.12 * Width * Height / Players)) : Rounds;
+        // Keep the original 25 x 25 deal. Smaller competitive boards need
+        // enough rounds for the players to build a wall and respond to it.
+        public int Deal
+        {
+            get
+            {
+                if (Rounds > 0) return Rounds;
+                double perSeat = (double)Width * Height / Players;
+                int classic = Math.Max(1, (int)Math.Round(.12 * perSeat));
+                return Players == 1 ? classic : Math.Max(classic, Math.Min(7, (int)Math.Ceiling(perSeat / 5)));
+            }
+        }
         public Rules Validated()
         {
             var r = (Rules)MemberwiseClone();
@@ -40,88 +50,174 @@ namespace Strategio
 
     public sealed class Match
     {
+        public const int SiegeLimit = 3;
         public readonly Rules Setup;
-        public readonly List<Shape> Bag = new List<Shape>();
         public readonly int[,] Board, PieceId;
         public Territory Map { get; private set; }
         public int Turn => history.Count;
-        public int Seat => Turn % Setup.Players;
+        public int TotalTurns => Setup.Players * Setup.Deal;
+        public readonly int OpeningSeat;
+        public static int DrawOpeningSeat(int seed, int players) => new Random(seed ^ 0x3513D72).Next(players);
+        // All seats open once per cycle. Draw without replacement, then play
+        // clockwise from the drawn opener. Undo never rerolls the order.
+        readonly int[] openers;
+        static int[] DrawOrder(Rules rules, int seed, int first)
+        {
+            var rng = new Random(seed ^ 0x5C14B90);
+            int seats = rules.Players;
+            int[] order = new int[rules.Deal];
+            int[] choices = new int[seats];
+            int previous = -1;
+            for (int start = 0; start < order.Length; start += seats)
+            {
+                for (int i = 0; i < seats; i++) choices[i] = i;
+                int pick = start == 0 || seats == 1 ? first : (previous + 1 + rng.Next(seats - 1)) % seats;
+                choices[pick] = 0;
+                choices[0] = pick;
+                for (int i = 1; i < seats; i++)
+                {
+                    int j = rng.Next(i, seats);
+                    (choices[i], choices[j]) = (choices[j], choices[i]);
+                }
+                Array.Copy(choices, 0, order, start, Math.Min(seats, order.Length - start));
+                previous = choices[seats - 1];
+            }
+            return order;
+        }
+        public int SeatAt(int turn) => (openers[turn / Setup.Players] + turn % Setup.Players) % Setup.Players;
+        public int Seat => SeatAt(Math.Min(Turn, TotalTurns - 1));
         public int Round => Math.Min(Setup.Deal, Turn / Setup.Players + 1);
+        public bool FinalRound => Round == Setup.Deal;
+        public bool Solo => Setup.Players == 1;
+        public bool Finished => Turn >= TotalTurns;
         public int Filled { get; private set; }
-        public bool Finished => Bag.Count == 0 || Filled == Board.Length;
-
+        public bool Scouting { get; private set; }
+        public bool Reveal => Solo || Finished || Scouting;
+        public bool CanAct => !Finished && !Scouting;
+        public bool CanUseTactics => CanAct && !Solo && !FinalRound;
+        public bool CanPass => CanAct && !FinalRound;
+        public int Remaining => TotalTurns - Turn;
+        public IReadOnlyList<Shape> Bag => trays[Seat];
+        public IReadOnlyList<Shape> Tray(int seat) => trays[seat];
         public Shape Hand { get; private set; }
         public int Selected { get; private set; }
-        public int LastPlaced => Turn > 0 && history.Peek().Placed ? Turn : -1;
-        public bool HasMove { get; private set; }
-        public bool CanUndo => Turn > 0;
+        public int LastPlaced => Turn > 0 && history[Turn - 1].Kind == Action.Place ? Turn : -1;
+        public int LastActor => Turn > 0 ? history[Turn - 1].Actor : -1;
         public int[] Ranking => Enumerable.Range(0, Setup.Players).OrderByDescending(i => Map.Scores[i]).ToArray();
+        public bool SingleFallback { get; private set; }
+        public Shape Footprint => SingleFallback ? single : Hand;
+        public int SiegeLeft(int seat) => SiegeLimit - attacks[seat];
+        public int TileCount(int seat) => tiles[seat];
+        public bool Fortified(int id) => shields.Contains(id);
+        public int SizeOf(int id) => history[id - 1].Squares.Length;
+        public bool CanUndo => Turn > 0 && (Solo || (CanAct && !rewound && history[Turn - 1].Kind != Action.Scout));
+        public int Approver => LastActor == Seat ? (Seat + 1) % Setup.Players : LastActor;
 
+        enum Action { Place, Siege, Fortify, Scout, Pass }
         sealed class Move
         {
-            public int Index, Owner, Id;
+            public Action Kind;
+            public int Index, Actor, Owner, Id, PreviousHit, PreviousTurn;
+            public bool Absorbed;
             public Shape Original, Oriented;
             public Cell[] Squares;
-            public bool Placed;
         }
-        readonly Stack<Move> history = new Stack<Move>();
 
-        public Match(Rules rules, int seed)
+        static readonly Shape single = new Shape(new[] { new Cell(0, 0) });
+        readonly List<Move> history = new List<Move>();
+        readonly List<Shape>[] trays;
+        readonly HashSet<int> shields = new HashSet<int>();
+        readonly int[] attacks, lastHit, lastTurn, tiles;
+        bool rewound;
+
+        public Match(Rules rules, int seed, int openingSeat = 0)
         {
             Setup = rules.Validated();
+            OpeningSeat = Math.Clamp(openingSeat, 0, Setup.Players - 1);
+            openers = DrawOrder(Setup, seed, OpeningSeat);
             Board = new int[Setup.Width, Setup.Height];
             PieceId = new int[Setup.Width, Setup.Height];
             for (int x = 0; x < Setup.Width; x++)
                 for (int y = 0; y < Setup.Height; y++) Board[x, y] = -1;
-            var rng = new Random(seed);
-            for (int i = 0; i < Setup.Deal * Setup.Players; i++)
-            {
-                var cells = RandomPolyomino.Generate(rng.Next(1, 6), rng);
-                Bag.Add(new Shape(cells.Select(p => new Cell(p.x, p.y))));
-            }
+            int n = Setup.Players;
+            lastHit = new int[n]; lastTurn = new int[n]; attacks = new int[n]; tiles = new int[n];
+            trays = new List<Shape>[n];
+            var deal = DealShapes(new Random(seed));
+            for (int i = 0; i < n; i++) trays[i] = new List<Shape>(deal);
             Refresh();
+        }
+
+        List<Shape> DealShapes(Random rng)
+        {
+            // Each full set contains sizes 1..5 in a random order. In a short
+            // match use a spread of sizes rather than drawing only tiny pieces.
+            int rounds = Setup.Deal;
+            int[] sizes = new int[rounds];
+            for (int start = 0; start < rounds; start += 5)
+            {
+                int count = Math.Min(5, rounds - start);
+                for (int j = 0; j < count; j++)
+                {
+                    int k = start + rng.Next(j + 1);
+                    sizes[start + j] = sizes[k];
+                    sizes[k] = count == 1 ? 3 : 1 + (int)Math.Round(4.0 * j / (count - 1));
+                }
+            }
+            // Even if everyone builds every turn, nobody can use the space
+            // reserved for a later player. Shrink the largest pieces first.
+            int excess = sizes.Sum() - Board.Length / Setup.Players;
+            for (int size = 5; size > 1 && excess > 0; size--)
+                for (int i = 0; i < rounds && excess > 0; i++)
+                    if (sizes[i] == size) { sizes[i]--; excess--; }
+            var result = new List<Shape>(rounds);
+            foreach (int size in sizes)
+            {
+                var cells = RandomPolyomino.Generate(size, rng);
+                var shape = new Shape(cells.Select(p => new Cell(p.x, p.y)));
+                // A five-long bar cannot fit on a 4 x 4 board.
+                if (Math.Max(shape.Width, shape.Height) > Math.Max(Setup.Width, Setup.Height))
+                    shape = new Shape(new[] { new Cell(0, 0), new Cell(0, 1), new Cell(0, 2), new Cell(1, 2), new Cell(2, 2) });
+                result.Add(shape);
+            }
+            return result;
         }
 
         public void Select(int index)
         {
-            if (index < 0 || index >= Bag.Count) return;
+            if (!CanAct || index < 0 || index >= Bag.Count) return;
             Selected = index;
             Hand = Bag[index];
         }
-
-        public void Rotate(bool right) { if (Hand != null) Hand = Hand.Rotate(right); }
-        public void Flip() { if (Hand != null) Hand = Hand.Flip(); }
+        public void Rotate(bool right) { if (CanAct) Hand = Hand.Rotate(right); }
+        public void Flip() { if (CanAct) Hand = Hand.Flip(); }
         public bool InBounds(Cell p) => p.Inside(Setup.Width, Setup.Height);
-
         bool Fits(Shape shape, Cell anchor)
         {
-            if (anchor.x < 0 || anchor.y < 0 || anchor.x + shape.Width > Setup.Width || anchor.y + shape.Height > Setup.Height)
+            if (anchor.x < 0 || anchor.y < 0 || anchor.x > Setup.Width - shape.Width || anchor.y > Setup.Height - shape.Height)
                 return false;
             foreach (var off in shape.Cells)
                 if (Board[anchor.x + off.x, anchor.y + off.y] >= 0) return false;
             return true;
         }
-
-        public bool CanPlace(Cell anchor) => Hand != null && Fits(Hand, anchor);
+        public bool CanPlace(Cell anchor) => CanAct && Fits(Footprint, anchor);
 
         void Refresh()
         {
             Map = new Territory(Board, Setup.Players);
-            HasMove = false;
             Hand = null;
             Selected = -1;
-            if (Finished) return;
+            SingleFallback = false;
+            if (!CanAct) return;
             Select(0);
-            // At most a few dozen distinct orientations, even in a very large bag.
-            var tried = new HashSet<string>();
+            var tried = new HashSet<int>();
             for (int i = 0; i < Bag.Count; i++)
             {
                 var shape = Bag[i];
-                if (shape.Cells.Length > Board.Length - Filled) continue;
                 for (int r = 0; r < 8; r++)
                 {
                     if (r == 4) shape = shape.Flip();
-                    var key = string.Join(",", shape.Cells.Select(p => p.x + 8 * p.y).OrderBy(n => n));
+                    int key = 0;
+                    foreach (var p in shape.Cells) key |= 1 << (p.x + 5 * p.y);
                     if (tried.Add(key))
                         for (int y = 0; y <= Setup.Height - shape.Height; y++)
                             for (int x = 0; x <= Setup.Width - shape.Width; x++)
@@ -129,74 +225,153 @@ namespace Strategio
                                 {
                                     Select(i);
                                     Hand = shape;
-                                    HasMove = true;
                                     return;
                                 }
                     shape = shape.Rotate(true);
                 }
             }
+            // Only if every orientation of every remaining shape is blocked.
+            SingleFallback = true;
         }
 
-        void Write(Cell[] squares, int seat, int id)
+        void Write(Cell[] squares, int owner, int id, bool erase = false)
         {
-            foreach (Cell p in squares)
+            foreach (var p in squares)
             {
-                Board[p.x, p.y] = seat;
-                PieceId[p.x, p.y] = id;
+                Board[p.x, p.y] = erase ? -1 : owner;
+                PieceId[p.x, p.y] = erase ? 0 : id;
             }
-            Filled += seat < 0 ? -squares.Length : squares.Length;
+            int delta = erase ? -squares.Length : squares.Length;
+            Filled += delta;
+            tiles[owner] += delta;
         }
-
         void Spend(Move move)
         {
+            int seat = Seat;
+            move.Actor = seat;
             move.Index = Selected;
             move.Original = Bag[Selected];
             move.Oriented = Hand;
-            Bag.RemoveAt(Selected);
-            history.Push(move);
+            move.PreviousTurn = lastTurn[seat];
+            lastTurn[seat] = Turn + 1;
+            trays[seat].RemoveAt(Selected);
+            history.Add(move);
+            rewound = false;
             Refresh();
         }
 
         public bool Place(Cell anchor)
         {
-            if (Finished || !CanPlace(anchor)) return false;
-            var cells = Hand.Cells.Select(c => c + anchor).ToArray();
+            if (!CanPlace(anchor)) return false;
+            var cells = Footprint.Cells.Select(c => c + anchor).ToArray();
             Write(cells, Seat, Turn + 1);
-            Spend(new Move { Squares = cells, Placed = true });
+            Spend(new Move { Squares = cells, Kind = Action.Place });
             return true;
         }
 
-        public bool Remove(Cell target)
+        public bool Protected(int owner)
         {
-            if (Finished || !InBounds(target)) return false;
+            int hit = lastHit[owner];
+            return hit > 0 && ((hit - 1) / Setup.Players == Turn / Setup.Players || hit > lastTurn[owner]);
+        }
+
+        // All target checks are shared between the previews, buttons and
+        // right-click shortcuts. Adjacency is tested against the whole piece.
+        public string TargetError(Cell target, bool fortify)
+        {
+            if (!CanUseTactics) return FinalRound ? "Final round. Place a shape." : "Tactics unavailable.";
+            if (!fortify && SiegeLeft(Seat) == 0) return "No sieges left.";
+            if (!InBounds(target) || PieceId[target.x, target.y] == 0) return "Choose a piece on the board.";
+            int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
+            if (fortify)
+            {
+                if (owner != Seat) return "Fortify one of your own pieces.";
+                return Fortified(id) ? "This piece already has a shield." : null;
+            }
+            if (owner == Seat) return "Choose a rival piece.";
+            if (Protected(owner)) return "That player is protected after a siege.";
+            if (Hand.Cells.Length < SizeOf(id)) return "Choose a shape with at least " + SizeOf(id) + " tiles.";
+            foreach (var p in history[id - 1].Squares)
+                foreach (var side in Cell.Sides)
+                {
+                    var q = p + side;
+                    if (InBounds(q) && Board[q.x, q.y] == Seat) return null;
+                }
+            return "Your tiles must share an edge with that piece.";
+        }
+
+        public bool Siege(Cell target)
+        {
+            if (TargetError(target, false) != null) return false;
+            int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
+            var move = new Move
+            {
+                Kind = Action.Siege,
+                Owner = owner,
+                Id = id,
+                PreviousHit = lastHit[owner],
+                Squares = history[id - 1].Squares,
+                Absorbed = shields.Remove(id)
+            };
+            if (!move.Absorbed) Write(move.Squares, owner, id, true);
+            lastHit[owner] = Turn + 1;
+            attacks[Seat]++;
+            Spend(move);
+            return true;
+        }
+
+        public bool Fortify(Cell target)
+        {
+            if (TargetError(target, true) != null) return false;
             int id = PieceId[target.x, target.y];
-            if (id == 0) return false;
-            int owner = Board[target.x, target.y];
-            var cells = new List<Cell>();
-            for (int x = 0; x < Setup.Width; x++)
-                for (int y = 0; y < Setup.Height; y++)
-                    if (PieceId[x, y] == id) cells.Add(new Cell(x, y));
-            var removed = cells.ToArray();
-            Write(removed, -1, 0);
-            Spend(new Move { Squares = removed, Owner = owner, Id = id });
+            shields.Add(id);
+            Spend(new Move { Kind = Action.Fortify, Id = id });
+            return true;
+        }
+        public bool Scout()
+        {
+            if (!CanUseTactics) return false;
+            Scouting = true;
+            Spend(new Move { Kind = Action.Scout });
+            return true;
+        }
+        public void EndScout()
+        {
+            if (!Scouting) return;
+            Scouting = false;
+            Refresh();
+        }
+        public bool Pass()
+        {
+            if (!CanPass) return false;
+            Spend(new Move { Kind = Action.Pass });
             return true;
         }
 
-        public void Pass()
+        // Pass-and-play consent. Never permit replaying a revealed scout or
+        // rewinding multiple multiplayer moves on a single approval.
+        public bool Undo(int approvalSeat = -1)
         {
-            if (!Finished) Spend(new Move());
-        }
-
-        public bool Undo()
-        {
-            if (!CanUndo) return false;
-            var move = history.Pop();
-            if (move.Placed) Write(move.Squares, -1, 0);
-            else if (move.Squares != null) Write(move.Squares, move.Owner, move.Id);
-            Bag.Insert(move.Index, move.Original);
+            if (!CanUndo || (!Solo && approvalSeat != Approver)) return false;
+            var move = history[Turn - 1];
+            history.RemoveAt(Turn - 1);
+            lastTurn[move.Actor] = move.PreviousTurn;
+            switch (move.Kind)
+            {
+                case Action.Place: Write(move.Squares, move.Actor, 0, true); break;
+                case Action.Fortify: shields.Remove(move.Id); break;
+                case Action.Siege:
+                    attacks[move.Actor]--;
+                    lastHit[move.Owner] = move.PreviousHit;
+                    if (move.Absorbed) shields.Add(move.Id);
+                    else Write(move.Squares, move.Owner, move.Id);
+                    break;
+            }
+            trays[move.Actor].Insert(move.Index, move.Original);
             Refresh();
             Select(move.Index);
             Hand = move.Oriented;
+            rewound = true;
             return true;
         }
     }

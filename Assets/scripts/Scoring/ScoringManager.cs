@@ -100,8 +100,8 @@ public class ScoringManager : MonoBehaviour
                 int id = state.GetPieceIdAtCell(new Vector2Int(x,y));
                 seats[x,y] = state.TryGetOwner(id, out int owner) ? Mathf.Clamp(owner,0,playerCount-1) : -1;
             }
-        var map = new Strategio.Territory(seats,playerCount);
-        result.playerScores = map.Scores;
+        var map = new Strategio.Territory(seats,playerCount,shareTies:false);
+        result.playerScores = System.Array.ConvertAll(map.Scores, p => (int)(p / Strategio.Territory.Unit));
         result.cellOwner = map.Owner;
         result.enclosedMask = map.Enclosed;
         result.isPieceCell = map.Occupied;

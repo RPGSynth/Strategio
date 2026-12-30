@@ -21,6 +21,8 @@ namespace Strategio
             }
             Render("Setup");
             Render("Rules", "F1");
+            Render("", "", 600, 783, true);
+            Render("Tactics");
             Render("", "Escape");
             Render("", "Enter");
             Render("Play");
@@ -28,8 +30,18 @@ namespace Strategio
             int[] ys = { 304, 300, 300, 460, 460, 465, 610, 625, 625, 175, 185, 170 };
             for (int i = 0; i < xs.Length; i++) Render("", "", xs[i], ys[i], true);
             Render("Match", "", 802, 723);
-            Render("Territory", "T");
+            Render("Fortify", "G");
+            Render("", "Escape");
+            Render("", "X");
+            Render("Siege", "5", 768, 195);
+            Render("", "Escape");
+            Render("Consent", "U");
+            Render("", "Escape");
+            Render("Scout", "T");
+            Render("", "Enter");
+            Render("Territory");
             Render("", "T");
+            Render("");
             Render("Pause", "Escape");
 
             app = new Table(r.Canvas) { Seed = 1 };
@@ -48,8 +60,8 @@ namespace Strategio
             Render("Solo");
             Render("Pass", "P");
             Render("", "Enter");
-            Render("", "P");
-            Render("", "Enter");
+            Render("Final");
+            Render("", "", 780, 430, true);
             Render("Result");
             if (!app.Game.Finished) throw new InvalidOperationException("The last turn did not end the game.");
         }

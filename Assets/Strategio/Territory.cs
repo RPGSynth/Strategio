@@ -4,18 +4,23 @@ using System.Collections.Generic;
 namespace Strategio
 {
     // One point per exposed square. Inside a wall, each distinct boundary
-    // square votes once. Tied regions and captured enemy squares score zero.
+    // square votes once. Tied leaders share empty cells and keep their own tiles.
     public sealed class Territory
     {
-        public readonly int[] Scores;
+        // The least common multiple of 1..16 makes every possible split exact.
+        public const long Unit = 720720;
+        public readonly long[] Scores;
+        public readonly int[,] SharedBy;
+        public string Points(int seat) => (Scores[seat] / (decimal)Unit).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         public readonly int[,] Owner;
         public readonly bool[,] Enclosed, Occupied;
 
-        public Territory(int[,] seats, int players)
+        public Territory(int[,] seats, int players, bool shareTies = true)
         {
             int w = seats.GetLength(0), h = seats.GetLength(1);
             Owner = new int[w, h];
-            Scores = new int[players];
+            SharedBy = new int[w, h];
+            Scores = new long[players];
             Enclosed = new bool[w, h];
             Occupied = new bool[w, h];
             var outside = new bool[w, h];
@@ -47,7 +52,7 @@ namespace Strategio
             void Award(int x, int y, int seat)
             {
                 Owner[x, y] = seat;
-                Scores[seat]++;
+                Scores[seat] += Unit;
             }
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
@@ -90,16 +95,33 @@ namespace Strategio
                                 votes[seats[q.x, q.y]]++;
                         }
                     }
-                    int leader = -1, best = 0;
+                    int best = 0;
+                    foreach (int count in votes) best = Math.Max(best, count);
+                    if (best == 0) continue;
+                    int leaders = 0, mask = 0, leader = -1;
                     for (int i = 0; i < players; i++)
-                    {
-                        if (votes[i] > best) { leader = i; best = votes[i]; }
-                        else if (votes[i] == best) leader = -1;
-                    }
-                    if (leader < 0) continue;
+                        if (votes[i] == best)
+                        {
+                            leaders++;
+                            leader = i;
+                            mask |= 1 << i;
+                        }
+                    if (leaders > 1 && !shareTies) continue;
                     foreach (var p in region)
-                        if (!Occupied[p.x, p.y] || seats[p.x, p.y] == leader)
-                            Award(p.x, p.y, leader);
+                    {
+                        int seat = seats[p.x, p.y];
+                        if (seat >= 0)
+                        {
+                            if (votes[seat] == best) Award(p.x, p.y, seat);
+                        }
+                        else if (leaders == 1) Award(p.x, p.y, leader);
+                        else
+                        {
+                            SharedBy[p.x, p.y] = mask;
+                            for (int i = 0; i < players; i++)
+                                if (votes[i] == best) Scores[i] += Unit / leaders;
+                        }
+                    }
                 }
         }
     }

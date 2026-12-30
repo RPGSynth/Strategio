@@ -55,33 +55,80 @@ namespace Strategio
                         c.Text("Each player takes one turn per round.", 800, 372, 21, Muted, Sans, .5f);
                         c.Text("Rounds", 562, 457, 22, Ivory, Bold);
                         Stepper(3, 827, 425, 210, Options.Validated().Deal, 1, MaxRounds);
-                        c.Text((Options.Rounds == 0 ? "Automatic" : "Custom") + "   /   " + Options.Validated().Deal * Options.Players + " pieces in the tray", 800, 535, 19, Gold, Sans, .5f);
+                        c.Text((Options.Rounds == 0 ? "Automatic" : "Custom") + "   /   " + Options.Validated().Deal + " per player", 800, 535, 19, Gold, Sans, .5f);
                         if (Button(561, 595, 220, 56, "Automatic")) Options.Rounds = 0;
                         if (Button(801, 595, 236, 56, "Done", true) || escape || input.Key == "Enter") Open(Dialog.None);
                         break;
                     }
                 case Dialog.Help:
+                case Dialog.Tactics:
                     {
-                        Sheet(888, 800, "How to play");
+                        bool tactics = dialog == Dialog.Tactics;
+                        Sheet(910, 800, tactics ? "Tactics" : "How to play");
                         void Row(int index, string heading, string a, string b)
                         {
                             float y = 206 + index * 111;
-                            Gem(new Point(430, y), 13, index % 4);
-                            c.Text(heading, 468, y, 23, Gold, Bold);
-                            c.Text(a, 468, y + 34, 19.5f, Ivory);
-                            c.Text(b, 468, y + 62, 19.5f, Ivory);
+                            Gem(new Point(421, y), 13, index % 4);
+                            c.Text(heading, 459, y, 23, Gold, Bold);
+                            c.Text(a, 459, y + 34, 19.5f, Ivory);
+                            c.Text(b, 459, y + 62, 19.5f, Ivory);
                         }
-                        Row(0, "Place a shape", "Pick a shape from the shared tray, then click an empty spot.",
-                            "Rotate with Q or E and flip with F. An X marks a blocked move.");
-                        Row(1, "Enclose territory", "Each exposed tile scores one point. Close a region off from",
-                            "the board edge to score the empty squares inside it.");
-                        Row(2, "Win the boundary", "The player with the most distinct border tiles takes the region.",
-                            "Their own tiles count. Trapped rivals and tied regions score zero.");
-                        Row(3, "Choose your move", "Instead of placing, right-click to remove a whole piece, or pass.",
-                            "Each action spends your selected shape. U undoes the last turn.");
-                        Row(4, "Finish ahead", "Use T to inspect territory. Scroll to zoom, drag with the middle",
-                            "button to pan. Highest score wins when the tray or board runs out.");
-                        if (Button(650, 763, 300, 55, "Got it", true) || escape || input.Key == "Enter" || input.Key == "F1") Open(returnTo);
+                        if (!tactics)
+                        {
+                            Row(0, "Take turns", "You each start with the same shapes. Everyone opens once per cycle,",
+                                "in a drawn order. The final round is placement only.");
+                            Row(1, "Build your position", "Pick a shape and click an empty spot. Rotate with Q or E and flip",
+                                "with F. If no shape fits anywhere, you can still place one square.");
+                            Row(2, "Close a region", "Each exposed tile earns a point. Surround empty cells so they have",
+                                "no horizontal or vertical path to the edge of the board.");
+                            Row(3, "Win the boundary", "Most distinct boundary tiles wins the empty cells. Tied leaders split",
+                                "them equally. Leaders keep their own interior tiles. Rivals score zero.");
+                            Row(4, "Read the board", "Scroll to zoom, middle-drag to pan and press R to fit. N shows player",
+                                "numbers. The highest final score wins. Tied winners share victory.");
+                        }
+                        else
+                        {
+                            Row(0, "Siege   /   X or right-click", "You have three sieges per match. Target a rival piece sharing an edge",
+                                "with yours. Spend a shape with at least as many tiles as the target.");
+                            Row(1, "Protection", "A player can be attacked once per round. After a hit, they also need",
+                                "a turn to respond before anyone can attack them again.");
+                            Row(2, "Fortify   /   G", "Spend a shape to shield one of your pieces. The next siege breaks",
+                                "its shield and leaves the piece in place. Shields cannot stack.");
+                            Row(3, "Scout   /   T", "Tile counts are public. Spend a shape to see the scores and map.",
+                                "End scouting to hand over. Solo players can check the map freely.");
+                            Row(4, "Pass or undo", "P discards a shape. U requests approval for the last move. Scouting",
+                                "and finished multiplayer matches are locked. Solo undo is unlimited.");
+                        }
+                        if (Button(543, 763, 240, 54, tactics ? "Basics" : "Tactics", false, "book"))
+                            Open(tactics ? Dialog.Help : Dialog.Tactics);
+                        if (Button(804, 763, 252, 54, "Got it", true) || escape || input.Key == "Enter" || input.Key == "F1") Open(returnTo);
+                        break;
+                    }
+                case Dialog.Consent:
+                    {
+                        Sheet(730, 400, "Approve undo?");
+                        c.Text("Pass the device to " + names[Game.Approver] + ".", 800, 423, 23, Gold, Bold, .5f);
+                        c.Text("Restore the turn just taken by " + names[Game.LastActor] + "?", 800, 475, 21, Ivory, Sans, .5f);
+                        if (Button(524, 544, 260, 59, "Decline") || escape) Open(Dialog.None);
+                        if (Button(805, 544, 267, 59, "Approve", true)) Undo(true);
+                        break;
+                    }
+                case Dialog.Scout:
+                    {
+                        Sheet(685, 406, "Scout territory?");
+                        c.Text("Spend your selected shape and this turn to see", 800, 417, 21, Ivory, Sans, .5f);
+                        c.Text("the score and territory map. Scouting is final.", 800, 451, 21, Ivory, Sans, .5f);
+                        if (Button(519, 542, 263, 58, "Cancel") || escape) Open(Dialog.None);
+                        if (Button(802, 542, 276, 58, "Scout", true, "map") || input.Key == "Enter")
+                        {
+                            if (Game.Scout())
+                            {
+                                territory = true;
+                                removing = fortifying = false;
+                                notice = "";
+                            }
+                            Open(Dialog.None);
+                        }
                         break;
                     }
                 case Dialog.Pause:
@@ -111,7 +158,7 @@ namespace Strategio
                 case Dialog.Results:
                     {
                         var rank = Game.Ranking;
-                        int best = Game.Map.Scores[rank[0]];
+                        long best = Game.Map.Scores[rank[0]];
                         int winners = rank.Count(i => Game.Map.Scores[i] == best);
                         string title = rank.Length == 1 ? "Solo complete" : winners > 1 ? "Shared victory" : names[rank[0]] + " wins";
                         int h = 302 + 30 * rank.Length;
@@ -121,13 +168,13 @@ namespace Strategio
                         int place = 0;
                         for (int i = 0; i < rank.Length; i++)
                         {
-                            int seat = rank[i], score = Game.Map.Scores[seat];
+                            int seat = rank[i]; long score = Game.Map.Scores[seat];
                             if (i == 0 || Game.Map.Scores[rank[i - 1]] != score) place = i + 1;
                             float dy = y + 202 + i * 30;
                             c.Text(place.ToString(), 580, dy, 18, Muted, Bold, 1);
                             Gem(new Point(611, dy), 10, seat);
                             PlayerName(seat, 638, dy, 295, 19, score == best ? Gold : Ivory);
-                            c.Text(score.ToString(), 1036, dy, 19, score == best ? Gold : Ivory, Bold, 1);
+                            c.Text(Game.Map.Points(seat), 1036, dy, 19, score == best ? Gold : Ivory, Bold, 1);
                         }
                         if (Button(459, y + h - 83, 202, 52, "View board") || escape) Open(Dialog.None);
                         if (Button(676, y + h - 83, 205, 52, "New match")) { Game = null; Open(Dialog.None); }

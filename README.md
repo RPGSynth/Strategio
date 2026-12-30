@@ -10,18 +10,37 @@ Run **Strategio.exe** from the Windows build, or open **Assets/Scenes/Strategio.
 
 - Set columns and rows independently from 4 to 64. Use the buttons, scroll over a number, or click it and type. Tab moves between fields.
 - Choose one player for solo play, or share the screen with up to 16 players. Click the coloured tiles to change names.
-- Click the round count to set a match length. Automatic deals whole rounds based on board area. For the original 75-piece deal, use a 25 × 25 board, five players and Automatic.
+- Click the round count to set a match length. Automatic deals whole rounds based on board area. For a 75-piece match, use a 25 × 25 board, five players and Automatic. Each player gets 15 shapes. On small boards you can click the suggested size for a longer game.
 - The player remembers your setup and sound preference on this device. Leaving a match clears the board.
 
 ## Play
 
-Select any shape from the shared tray and click to place it. A white outline shows a legal move. Crosses mark blocked tiles. The next player gets a playable selection automatically when one exists. You can also spend a shape to remove a whole piece, or pass.
+Each player has a separate tray with the **same starting shapes**. The first player is drawn at the start. Turns proceed in roster order, wrapping to the top. Each round a different player opens, drawn from those who have yet to open in this cycle. When everyone has opened once, the draw resets. The **Next** label announces the handover, including back-to-back turns at round boundaries. On a rematch, the starting seat advances by one.
 
-Each exposed tile earns a point. Empty cells that reach the board edge through horizontal or vertical moves are open. The remaining empty cells and fully enclosed tiles form regions. The player with the most distinct boundary tiles scores the enclosed empty cells and their own tiles inside. Tied regions and captured rival tiles score zero.
+Each action spends the selected shape and one turn. Pick from your tray, rotate or flip, then click to build. The white outline marks a legal fit. Crosses mark a blocked move.
 
-Live scores and the territory map are free to inspect. Passing is a separate action. The match ends when the board fills or the tray runs out. Highest score wins and tied leaders share victory.
+The deal limits the total number of tiles to the board area. If no shape from your remaining tray fits anywhere, even after rotation and reflection, you can build one square with a shape. This keeps every seat in play even at 4 × 4 with 16 players. **Everyone builds in the final round.** The game ends after the last scheduled turn.
 
 ![Strategio match with the scores, playing grid and piece tray](Docs/Match.png)
+
+## Tactics
+
+- **Siege** costs a shape at least as large as the rival piece. One of your tiles must share an edge with the target. Each player gets three sieges per match. A victim is protected for the rest of the round and until they have taken another turn.
+- **Fortify** spends a shape to shield an entire friendly piece. One siege breaks the shield and leaves the piece in place. Shields cannot stack. Breaking a shield uses a siege and triggers the same protection.
+- **Scout** spends a shape to see the territory map and scores. Other players can look away while the scout reviews the map. End scouting to hide it and hand over the board. During normal play the roster shows tile counts.
+- **Pass** discards your selected shape. Placement is compulsory in the final round.
+- **Request undo** asks another player to approve the last action on the shared device. Only one action can be taken back. Scouting and finished multiplayer results are final. Approval uses the honour system.
+- **Solo** has a free score map and unlimited undo, including after the last placement. Siege and fortification are multiplayer actions.
+
+![Selecting a siege target with a five-tile sacrifice](Docs/Siege.png)
+
+## Scoring
+
+Each exposed tile earns a point. Empty cells that reach the board edge through horizontal or vertical moves are open. The remaining empty cells and fully enclosed tiles form regions. Each distinct boundary tile casts one vote for its owner.
+
+The player with the most votes scores the empty cells in that region. **Tied leaders split those points equally.** Each leader also keeps their own enclosed tiles. Enclosed rival tiles score zero and still deny that space to the leaders. Stars on the map mark captured empties, stripes show a split and crosses indicate trapped tiles.
+
+Highest score wins. Fractions count exactly for ranking, with up to two decimals shown on screen. Players tied for first share the win.
 
 | Action | Controls |
 | --- | --- |
@@ -29,10 +48,11 @@ Live scores and the territory map are free to inspect. Passing is a separate act
 | Browse the tray | Page Up / Page Down or scroll over it |
 | Rotate and mirror | Q / E and F |
 | Place | Left-click |
-| Remove a piece | Right-click the piece or choose Remove a piece |
+| Siege | Right-click an enemy piece or use X to aim |
+| Fortify | G, then click a friendly piece |
 | Pass | P, then confirm |
-| Undo a turn | U or Ctrl+Z |
-| Inspect territory | T or F8 |
+| Request undo | U or Ctrl+Z |
+| Scout or close map | T or F8 |
 | Identify a player's pieces | Hover over their score, or use N or # for numbers when zoomed in |
 | Zoom, pan and fit | Wheel, middle-drag or arrow keys, R |
 | Help, pause and fullscreen | F1, Esc, F11 |
@@ -52,7 +72,9 @@ To create the self-contained Windows x64 build, run the following command.
 .\Desktop\Publish.ps1
 ```
 
-The player and notices are under **Builds/Strategio**. To verify rendering without starting a game, run the player with `--preview` followed by an output folder. This generates screenshots with a fixed seed and exercises window resizing. The checks project plays through 96 games and tests scoring, undo and UI input.
+The player and notices are under **Builds/Strategio**. To verify rendering without starting a game, run the player with `--preview` followed by an output folder. This generates screenshots with a fixed seed and exercises window resizing. The checks project plays through 96 configurations, 40 attempts at the original forced draw, 101 crowded games, and focused scoring, siege, shield, undo and input checks.
+
+To compare opening positions with the same simple bot, run `dotnet run -c Release --project Checks -- --balance`. Add `--holdout` for a second set of 1,024 seeds per configuration or `--compare` to compare match lengths. Bots sample placements and affordable sieges for their current shape, maximizing the immediate lead. They have access to full board scores and do not plan ahead. Shared wins count fractionally. Treat these numbers as a diagnostic alongside human playtesting.
 
 ## Project layout
 
