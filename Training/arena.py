@@ -69,6 +69,8 @@ class Arena:
                               offset=self.batch * self.size)
         command = ["dotnet", str(WORKER), str(path), self.batch, args.min_side, args.max_side,
                    self.k, self.sims, seed, args.threads, args.plague_rate, "duel" if evaluation else "play"]
+        if getattr(args, "square_only", False):
+            command.append("--square-only")
         self.child = subprocess.Popen(list(map(str, command)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       bufsize=0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 

@@ -7,7 +7,7 @@ namespace SelfPlay;
 // Spectators see scores throughout play. Human duels follow tabletop scouting rules.
 sealed class Duel
 {
-    const int Human = 0, Ai = 1;
+    const int Human = 0, Ai = 1, MaxSide = 30;
     Match game;
     Node candidates, leaf;
     int remaining;
@@ -75,8 +75,8 @@ sealed class Duel
 
     object Start(Request request)
     {
-        if (request.width is not (>= 8 and <= 20) || request.height is not (>= 8 and <= 20))
-            return Error("Set each board dimension between 8 and 20.");
+        if (request.width is not (>= 8 and <= MaxSide) || request.height is not (>= 8 and <= MaxSide))
+            return Error($"Set each board dimension between 8 and {MaxSide}.");
         if (request.plague is not bool plague || request.seed is not int seed)
             return Error("Missing match settings.");
         var rules = new Rules { Players = 2, Width = request.width.Value, Height = request.height.Value, PlagueEnabled = plague };

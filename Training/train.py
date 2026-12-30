@@ -39,6 +39,7 @@ def arguments():
     p.add_argument("--lr", type=float, default=.00065)
     p.add_argument("--min-side", type=int, default=8)
     p.add_argument("--max-side", type=int, default=16)
+    p.add_argument("--square-only", action="store_true", help="Draw one side length per game for self-play and evaluation")
     p.add_argument("--plague-rate", type=float, default=.5)
     p.add_argument("--seed", type=int, default=3419)
     p.add_argument("--port", type=int, default=8756, help="Local monitor, 0 to disable")

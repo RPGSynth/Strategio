@@ -30,6 +30,14 @@ For a two-hour run with no game-count cap on a CUDA PC, use the following comman
 .\Training\Run.ps1 -Background -Turbo -Games 0 -Minutes 120
 ```
 
+To sample all 15 square sizes from 16×16 through 30×30 uniformly, use the following settings. Both self-play and head-to-head matches draw from this range. On 30×30, a duel lasts 112 rounds with the Plague or 150 in Classic.
+
+```powershell
+.\Training\Run.ps1 -Background -Turbo -MinSide 16 -MaxSide 30 -SquareOnly -Games 0 -Minutes 120
+```
+
+The launcher remembers the board range and shape when resuming or evaluating a saved run. Explicit arguments override these settings. Use `-SquareOnly:$false` to restore the mix of square and rectangular boards.
+
 Turbo splits 512 games across two simulators. One prepares the next positions while the GPU evaluates the other. It schedules a full tree search about once every 12 decisions. The interval varies by one decision to avoid repeatedly sampling the same player or phase. Other decisions take a single policy evaluation. Classic selects the highest-ranked legal move. With the Plague, the agent samples the learned distribution so both players retain a mix of building and attacking. This only changes training. The phone game still searches every AI move.
 
 Only a searched decision supplies a policy target. A game ending on a fast move still assigns its actual outcome to all earlier searched decisions. If a game has no target yet and could finish on the next action, the worker requests an extra search for that batch. The trainer verifies that every completed game supplied a target and records the count as `labelled_games`. After the replay buffer contains one training batch, the network updates once per searched batch. Compare **searched moves/s** and **updates/s** alongside **games/s**. More completed games alone cannot establish that the policy is stronger.
@@ -51,6 +59,7 @@ The [local dashboard](http://127.0.0.1:8756/) works while training runs. It show
 | `-Pipeline` | Off | Two workers, each using half of an even actor count |
 | `-Seed` | 3419 | Training seed. Resuming offsets random streams by the saved step |
 | `-MinSide`, `-MaxSide` | 8, 20 | Inclusive width and height range |
+| `-SquareOnly` | Off | Draw a single side length for each game and use it for both dimensions |
 | `-Port` | 8756 | Dashboard bound to loopback, 0 to disable |
 | `-Run` | Training/runs/duels | Local files for this experiment |
 
@@ -77,8 +86,8 @@ Open the **entire link**, including its private key, on the phone. Keep it priva
 
 - Press **Watch AI vs AI** to watch the best loaded policy play both sides. Azure and Crimson play a dedicated game on the PC at a pace you control. The trainer continues independently. See exact scores throughout a match, switch between the board and territory map, pause, advance one move or cycle playback from 0.5× to 4×. The game pauses when the page is hidden. After the result, the next match uses the same dimensions and Plague setting with a fresh deal and the latest benchmark leader. Press **Hold** to keep the result.
 - Run `.\Training\Phone.ps1 -Mode Link -Watch` to print a private link that starts self-play automatically. In the dashboard, change board dimensions and Plague mode, then tap **Watch AI vs AI** again to start with those settings.
-- For a fresh 20×20 match with the Plague, replace `?watch=1` in the private link with `?watch=1&size=20&plague=1`. Keep the key after the `#`. Choose a square size from 8 to 20 and use `plague=0` for Classic. Reloading the page resumes the match.
-- For a human duel, choose each side from 8 to 20, switch the Plague on or off, then press **Play against Crimson**. The first player is randomized. Tap a shape, rotate or flip it, then tap the board to preview. Tap again to adjust. **Cancel** clears the preview without spending a shape or turn. **Confirm** makes the move final. The AI plays automatically.
+- For a fresh 30×30 match with the Plague, replace `?watch=1` in the private link with `?watch=1&size=30&plague=1`. Keep the key after the `#`. Choose a square size from 8 to 30 and use `plague=0` for Classic. Reloading the page resumes the match.
+- For a human duel, choose each side from 8 to 30, switch the Plague on or off, then press **Play against Crimson**. The first player is randomized. Tap a shape, rotate or flip it, then tap the board to preview. Tap again to adjust. **Cancel** clears the preview without spending a shape or turn. **Confirm** makes the move final. The AI plays automatically.
 - To attack or reinforce, open Tactics, preview your placement and tap a highlighted piece next to it. An attack keeps your new piece and removes a rival or black shape up to its size. Losing a piece leaves the player's other pieces open to attack immediately. Reinforcement sacrifices the adjacent shape for a permanent, non-stacking shield on one of your pieces or a black piece. On a shielded target, switch between **Break** and **Pierce** before confirming. Break removes the shield alone. Pierce destroys the shield and piece together.
 - Every tactic uses the current turn. **Reinforcement spends the selected shape and keeps your next turn.** Attacks against black pieces also cost no future turns. Attacking a rival or breaking a rival's shield costs one future turn. Piercing a rival costs two future turns. In the penultimate round, only black pieces can be pierced.
 - **Pass** and **Scout** preview the shape you will spend. Both cost this turn. Scout also shows exact scores and the territory map. The AI sees scores for free. In the final round each seat must build or serve an automatic skip.
@@ -97,7 +106,7 @@ python Training/test_phone.py
 
 ## How learning works
 
-- Each game randomizes the deal, opener, dimensions and Plague setting. Half of boards are deliberately square. The rest draw their dimensions independently. The default Plague probability is 50%. The simulator enforces the game's board limits, including a minimum side of 8 with Plague.
+- Each game randomizes the deal, opener, dimensions and Plague setting. By default, half of boards are deliberately square and the rest draw their dimensions independently. Use `--square-only` in Python or `-SquareOnly` in PowerShell to sample only squares. The default Plague probability is 50%. The simulator enforces the game's board limits, including a minimum side of 8 with Plague.
 - Both seats use the same residual convolutional network. Inputs are relative to the acting player. They include the board and piece connections, territory ownership and splits, shields, all three scores and the leader's margin over the Plague scaled by the square root of the area, pending skips, turn order, the full shape inventories and the starting deal. A dedicated input identifies Plague mode. The opening position already includes the first black piece and its score.
 - The policy sees the newest surviving black tile in global input 13 and the pending wall target after a shield break in input 20. Both positions count squares from one in row-major order and divide by the actual board area, excluding padding. Zero means the position is absent. A shield break leaves the newest tile unchanged.
 - The agents never spend a turn or shape to scout. They can build in any orientation, siege, fortify or pass. The candidate generator samples up to 24 different legal choices per position. It cycles through distinct shapes and retains room for tactics. It samples normal attacks, reinforcements and piercing attacks separately for player and Plague targets. The observation includes each seat’s remaining skip count and distinguishes piercing from removing only a shield. The network processes both the newly placed shape and its target. The final round offers only placements. Each skipped slot starts with its own Plague draw and advances automatically, without creating an extra training decision.

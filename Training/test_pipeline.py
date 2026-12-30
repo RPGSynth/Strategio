@@ -31,6 +31,27 @@ class Predictions:
 
 
 class PipelineTests(unittest.TestCase):
+    def test_square_range_in_training_and_championship(self):
+        args = settings(256)
+        args.min_side, args.max_side, args.square_only = 16, 30, True
+        args.sims = 1
+        for evaluation in (False, True):
+            with self.subTest(evaluation=evaluation):
+                net = Predictions(args)
+                net.set_roots = MagicMock()
+                worker = Arena(args, 721, evaluation=True) if evaluation else PipelinedArena(args, 721)
+                with worker:
+                    roots, _, info = worker.turn(net)
+                side = info[:, 3].astype(int)
+                np.testing.assert_array_equal(side, info[:, 4])
+                self.assertEqual(set(side), set(range(16, 31)))
+                cells = roots[:, 384 + 64 * args.candidates:].reshape(args.actors, 30, 30, 12)
+                np.testing.assert_array_equal(cells[:, :, :, 0].sum((1, 2)), side ** 2)
+                np.testing.assert_array_equal(info[:, 6], 2 * (side ** 2 // np.where(info[:, 2], 8, 6)))
+                if evaluation:
+                    np.testing.assert_array_equal(roots[::2], roots[1::2])
+                    self.assertEqual(info[:, 2].sum(), args.actors // 2)
+
     def test_short_games_request_search_before_finishing(self):
         args = settings(32)
         args.max_side = 8

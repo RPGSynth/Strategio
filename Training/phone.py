@@ -24,7 +24,8 @@ STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/cs
           "/board.js": ("board.js", "text/javascript"), "/app.js": ("app.js", "text/javascript")}
 CANDIDATES = 24
 SIMULATIONS = 16
-SIDE = 20
+# All games use the training network's padded stride, including smaller duels.
+SIDE = 30
 # Cloudflared can add a numbered zone between the random name and the domain.
 QUICK_TUNNEL = re.compile(r"https://[a-z0-9-]+(?:\.z[0-9]+)?\.trycloudflare\.com(?=\s|$)")
 
@@ -164,8 +165,8 @@ class Table:
                 except Exception:
                     raise Problem("Best model unavailable. Your current opponent is still loaded.")
             elif op == "start":
-                width = number(data, "width", 8, 20)
-                height = number(data, "height", 8, 20)
+                width = number(data, "width", 8, SIDE)
+                height = number(data, "height", 8, SIDE)
                 if type(data.get("plague")) is not bool:
                     raise Problem("Choose a Plague setting.")
                 watch = data.get("watch", False)
@@ -194,11 +195,12 @@ class Table:
                     raise Problem("That action belongs to a different game mode.")
                 command = dict(op=op)
                 if op == "move":
-                    for key, limit in (("slot", 255), ("transform", 7), ("kind", 5), ("x", 19), ("y", 19)):
+                    max_x, max_y = game.state["width"] - 1, game.state["height"] - 1
+                    for key, limit in (("slot", 255), ("transform", 7), ("kind", 5), ("x", max_x), ("y", max_y)):
                         command[key] = number(data, key, 0, limit)
                     if command["kind"] in (1, 2, 4):
-                        for key in ("targetX", "targetY"):
-                            command[key] = number(data, key, 0, 19)
+                        command["targetX"] = number(data, "targetX", 0, max_x)
+                        command["targetY"] = number(data, "targetY", 0, max_y)
                 game.act(self.policy, command)
             elif op != "status":
                 raise Problem("Unknown game command.")

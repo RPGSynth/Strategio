@@ -9,7 +9,7 @@ from unittest.mock import patch
 import torch
 
 from network import CHECKPOINT_VERSION, Network
-from phone import QUICK_TUNNEL, Table
+from phone import CANDIDATES, QUICK_TUNNEL, SIDE, Table
 
 
 class TunnelTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class PhoneTests(unittest.TestCase):
         # Match the trainer's observation width and 24-candidate checkpoint.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(step)
-            model = Network(20, 24)
+            model = Network(SIDE, CANDIDATES)
             torch.save(dict(version=CHECKPOINT_VERSION, counts=dict(step=step, games=step * 10),
                             metrics=dict(eval_win=credit, eval_games=32), model=model.state_dict()),
                        self.run / "best.pt")
@@ -64,6 +64,37 @@ class PhoneTests(unittest.TestCase):
         other = self.call("start", width=8, height=9, plague=True, revision=duel["revision"])
         self.assertTrue(other["state"]["plague"])
         self.assertNotEqual(other["revision"], duel["revision"])
+
+    def test_full_size_neural_duel_and_spectator(self):
+        self.assertEqual(self.table.policy.model.side, 30)
+        self.call("start", expected=409, width=31, height=30, plague=True)
+        self.call("start", expected=409, width=30, height=31, plague=False, watch=True)
+        revision = None
+        for plague in (False, True):
+            with self.subTest(plague=plague):
+                duel = self.call("start", width=30, height=30, plague=plague, revision=revision)
+                state = duel["state"]
+                self.assertEqual(state["rounds"], 112 if plague else 150)
+                self.assertEqual(len(state["board"]), 900)
+                slot = next(i for i, shape in enumerate(state["tray"]) if len(shape) == 1)
+                move = dict(slot=slot, kind=0, transform=0, x=29, y=29, revision=duel["revision"])
+                self.call("move", expected=409, **dict(move, x=30))
+                placed = self.call("move", **move)
+                self.assertTrue(placed["state"]["replies"])
+                self.assertEqual(placed["state"]["board"][899], 0)
+                slot = next(i for i, shape in enumerate(placed["state"]["tray"]) if len(shape) == 1)
+                shield = dict(slot=slot, kind=2, transform=0, x=28, y=29,
+                              targetX=29, targetY=29, revision=placed["revision"])
+                self.call("move", expected=409, **dict(shield, targetY=30))
+                reinforced = self.call("move", **shield)
+                self.assertIn(placed["state"]["ids"][899], reinforced["state"]["shields"])
+                watch = self.call("start", width=30, height=30, plague=plague, watch=True,
+                                  revision=reinforced["revision"])
+                for seat in (0, 1):
+                    watch = self.call("next", revision=watch["revision"])
+                    self.assertEqual(watch["state"]["lastMove"]["seat"], seat)
+                    self.assertEqual(len(watch["state"]["territory"]), 900)
+                revision = watch["revision"]
 
     def test_spectator_steps(self):
         revision = None

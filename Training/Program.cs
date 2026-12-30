@@ -5,13 +5,14 @@ namespace SelfPlay;
 
 static class Program
 {
-    internal static Actor[] CreateActors(int batch, int min, int max, int k, int seed, double plagueRate, bool evaluation)
+    internal static Actor[] CreateActors(int batch, int min, int max, int k, int seed, double plagueRate,
+        bool evaluation, bool squareOnly = false)
     {
         var workers = new Actor[batch];
         if (!evaluation)
         {
             for (int i = 0; i < batch; i++)
-                workers[i] = new Actor(unchecked(seed + 65537 * i), min, max, k, plagueRate);
+                workers[i] = new Actor(unchecked(seed + 65537 * i), min, max, k, plagueRate, squareOnly: squareOnly);
             return workers;
         }
 
@@ -23,7 +24,7 @@ static class Program
         new Random(seed ^ 0x2548197).Shuffle(modes.AsSpan());
         for (int i = 0; i < batch; i++)
             workers[i] = new Actor(unchecked(seed + 65537 * (i / 2)), min, max, k,
-                modes[i / 2] ? 1 : 0, evaluation: true);
+                modes[i / 2] ? 1 : 0, evaluation: true, squareOnly: squareOnly);
         return workers;
     }
 
@@ -32,7 +33,7 @@ static class Program
     static unsafe int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--test") return WorkerTests.Run();
-        if (args.Length != 10)
+        if (args.Length != 10 && !(args.Length == 11 && args[10] == "--square-only"))
         {
             Console.Error.WriteLine("Start this worker through train.py");
             return 2;
@@ -62,7 +63,7 @@ static class Program
             return input.ReadByte();
         }
         if (test && sims < 1) throw new ArgumentException("Evaluation requires at least one simulation.");
-        var workers = CreateActors(batch, min, max, k, seed, plagueRate, test);
+        var workers = CreateActors(batch, min, max, k, seed, plagueRate, test, squareOnly: args.Length == 11);
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = threads };
         byte* ptr = null;
         view.SafeMemoryMappedViewHandle.AcquirePointer(ref ptr);

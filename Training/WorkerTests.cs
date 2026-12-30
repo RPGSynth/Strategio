@@ -71,7 +71,8 @@ static class WorkerTests
     {
         var rng = new Random(6014);
         var choices = new Choice[24];
-        foreach (var (side, plague, rounds) in new[] { (8, true, 8), (8, false, 10), (20, true, 50), (20, false, 66) })
+        foreach (var (side, plague, rounds) in new[] { (8, true, 8), (8, false, 10), (16, true, 32), (16, false, 42),
+            (20, true, 50), (20, false, 66), (30, true, 112), (30, false, 150) })
         {
             var game = new Match(new Rules { Width = side, Height = side, Players = 2, PlagueEnabled = plague }, 326);
             Check(game.Setup.Deal == rounds && game.Setup.AutomaticRounds == rounds && game.TotalTurns == rounds * 2,

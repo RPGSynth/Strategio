@@ -5,7 +5,7 @@ param(
     [int]$Games = 1000000, [int]$Minutes = 120,
     [int]$Actors = 256, [int]$Threads = 12, [int]$Sims = 16,
     [int]$Seed = 3419, [ValidateRange(1,12)][int]$SearchEvery = 1,
-    [switch]$Pipeline, [switch]$Turbo,
+    [switch]$Pipeline, [switch]$Turbo, [switch]$SquareOnly,
     [int]$MinSide = 8, [int]$MaxSide = 20, [int]$Port = 8756,
     [switch]$Background
 )
@@ -42,6 +42,14 @@ if ($Mode -eq 'Train' -and (Test-Path -LiteralPath (Join-Path $Run 'pid'))) {
         return
     }
 }
+# Resume and manual challenges should use the board distribution of this run.
+$config = Join-Path $Run 'config.json'
+if ((Test-Path -LiteralPath $checkpoint) -and (Test-Path -LiteralPath $config)) {
+    $saved = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+    if (!$PSBoundParameters.ContainsKey('MinSide') -and $saved.min_side) { $MinSide = $saved.min_side }
+    if (!$PSBoundParameters.ContainsKey('MaxSide') -and $saved.max_side) { $MaxSide = $saved.max_side }
+    if (!$PSBoundParameters.ContainsKey('SquareOnly')) { $SquareOnly = [bool]$saved.square_only }
+}
 & dotnet build (Join-Path $PSScriptRoot 'SelfPlay.csproj') -c Release
 if ($LASTEXITCODE) { throw 'Failed to build the simulation worker.' }
 $arguments = @('-u','train.py','--run',$Run,'--games',$Games,'--minutes',$Minutes,'--actors',$Actors,
@@ -50,6 +58,7 @@ $arguments = @('-u','train.py','--run',$Run,'--games',$Games,'--minutes',$Minute
                '--eval-every',(1000 * $SearchEvery),'--save-every',(500 * [Math]::Min(4,$SearchEvery)),
                '--log-every',(50 * [Math]::Min(4,$SearchEvery)))
 if ($Pipeline) { $arguments += '--pipeline' }
+if ($SquareOnly) { $arguments += '--square-only' }
 if ($Mode -eq 'Evaluate') { $arguments += '--evaluate' }
 elseif (Test-Path -LiteralPath $checkpoint) { $arguments += '--resume' }
 if ($Background) {

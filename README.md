@@ -114,7 +114,7 @@ Fractions count exactly for ranking, with up to two decimals shown on screen. Th
 
 [Run the 1v1 self-play trainer](Training/README.md) to learn on randomized boards with and without the Plague. Both agents see scores and territory for free. The local dashboard shows a sampled match, learning curves and head-to-head challenges against the current champion. A winning challenger becomes the champion available to watch or play on the phone.
 
-[Watch AI vs AI or challenge the best saved policy on your phone](Training/README.md#watch-or-play-the-best-policy-on-a-phone). The dashboard supports 1v1 boards from 8 × 8 to 20 × 20, optional Plague play, touch previews and midgame policy refresh.
+[Watch AI vs AI or challenge the best saved policy on your phone](Training/README.md#watch-or-play-the-best-policy-on-a-phone). The dashboard supports 1v1 boards from 8 × 8 to 30 × 30, optional Plague play, touch previews and midgame policy refresh.
 
 ## Build on Windows
 

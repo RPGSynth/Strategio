@@ -204,6 +204,8 @@
     const {width:cols, height:rows, board, ids = [], lastMove} = state;
     const pad = Math.max(.16, Math.min(cols, rows) * .018);
     const unit = Math.min(canvas.width/(cols+2.1*pad), canvas.height/(rows+2.35*pad));
+    // Keep the latest move legible at phone overview scale.
+    const rim = Math.min(.095, Math.max(.053, 1.15 * canvas.width / canvas.clientWidth / unit));
     const left = (canvas.width - cols*unit)/2, top = (canvas.height - rows*unit)/2 - pad*unit*.115;
     layouts.set(canvas, {cols, rows, unit, left, top});
     const map = overlay?.map && state.territory;
@@ -229,7 +231,7 @@
           jewel(c, tile, variant);
           if (growth.has(i) || recent.has(i) || broken.has(i)) {
             const edge = converted.has(i) ? "#ff9d59" : broken.has(i) ? "#a3f1ff" : tile === -2 ? "#bdcbd9" : ivory;
-            box(c, .055, .055, .89, .89, .1, null, edge, .053);
+            box(c, .055, .055, .89, .89, .1, null, edge, rim);
           }
           if (shields.has(ids[i])) shield(c);
         } else {

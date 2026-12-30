@@ -9,6 +9,9 @@ import subprocess
 import unittest
 
 
+SIDE = 30  # Training stride, independent of the visible board dimensions.
+
+
 class PhoneEngineTests(unittest.TestCase):
     def setUp(self):
         dll = Path(__file__).parent / "bin" / "Release" / "net8.0" / "PhoneEngine.dll"
@@ -26,12 +29,12 @@ class PhoneEngineTests(unittest.TestCase):
         self.worker.stdin.flush()
         return json.loads(self.worker.stdout.readline())
 
-    def start(self, seed, width=8, height=8, plague=True):
-        return self.send("start", width=width, height=height, plague=plague, seed=seed, side=20, k=24)
+    def start(self, seed, width=8, height=8, plague=True, watch=False):
+        return self.send("start", width=width, height=height, plague=plague, seed=seed, side=SIDE, k=24, watch=watch)
 
     def test_rounds_fill_board_with_complete_deals(self):
-        for width in range(8, 21):
-            for height in range(8, 21):
+        for width in range(8, SIDE + 1):
+            for height in range(8, SIDE + 1):
                 for plague in (False, True):
                     with self.subTest(width=width, height=height, plague=plague):
                         state = self.start(19, width, height, plague)
@@ -48,7 +51,10 @@ class PhoneEngineTests(unittest.TestCase):
     def ai(self, state, build_only=False):
         self.assertNotIn("protected", state)
         row = base64.b64decode(self.send("observe")["observation"], validate=True)
-        self.assertEqual(len(row), 384 + 64*24 + 12*20*20)
+        self.assertEqual(len(row), 384 + 64*24 + 12*SIDE*SIDE)
+        width, height = state["width"], state["height"]
+        valid_row = bytes([1])*width + bytes(SIDE-width)
+        self.assertEqual(row[384+64*24::12], valid_row*height + bytes(SIDE*(SIDE-height)))
         self.assertEqual(struct.unpack_from("<f", row)[0], int(state["plague"]))
         scale = math.sqrt(state["width"] * state["height"])
         self.assertAlmostEqual(struct.unpack_from("<f", row, 4*8)[0], state["plagueScore"]/scale, places=5)
@@ -60,7 +66,7 @@ class PhoneEngineTests(unittest.TestCase):
                 self.assertEqual(action[6], 1)  # Build only on every playable final slot.
             if action[23]:  # Pierce is a distinct attack on a shielded target.
                 self.assertTrue(action[7] and action[22])
-                x, y = (action[24] - 1) % 20, (action[24] - 1) // 20
+                y, x = divmod(action[24] - 1, SIDE)
                 self.assertIn(state["ids"][y*state["width"] + x], state["pierceable"])
             if action[8]:  # Shields cannot stack.
                 self.assertFalse(action[22])
@@ -410,7 +416,9 @@ class PhoneEngineTests(unittest.TestCase):
 
     def test_scout_and_validation(self):
         self.assertIn("error", self.start(1, width=7))
-        self.assertIn("error", self.start(1, height=21))
+        self.assertIn("error", self.start(1, height=SIDE + 1))
+        self.assertIn("error", self.start(1, width=SIDE + 1))
+        self.assertIn("error", self.send("start", seed=1, width=30, height=30, side=20, k=24, plague=True))
         self.assertIn("error", self.send("start", seed=1, width=10, height=11, side=10, k=24, plague=True))
         state = self.start(17)
         if state["seat"] == 1:
@@ -444,13 +452,14 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertIsNone(hidden["territory"])
 
     def test_watch(self):
-        for seed in range(4):
-            state = self.send("start", width=8, height=9, plague=seed < 2, seed=seed, side=20, k=24, watch=True)
+        for seed, (width, height, plague) in enumerate(((8, 9, True), (8, 9, False), (20, 30, True),
+                                                        (30, 16, False), (30, 30, True), (30, 30, False))):
+            state = self.start(seed, width, height, plague, watch=True)
             seats = set()
             while True:
                 self.assertTrue(state["watch"])
                 self.assertFalse(state["scouting"])
-                self.assertEqual(len(state["territory"]), 72)
+                self.assertEqual(len(state["territory"]), width*height)
                 self.check_scores(state)
                 if state["finished"]:
                     break
@@ -469,7 +478,7 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertIsNone(normal["territory"])
 
     def test_search_only_commits_the_chosen_move(self):
-        state = self.send("start", width=20, height=20, plague=True, seed=82, side=20, k=24, watch=True)
+        state = self.start(82, 30, 30, watch=True)
         self.assertIn("error", self.send("search", prediction=[1] * 26))
         self.assertIn("error", self.send("observe", simulations=65))
         row = self.send("observe", simulations=16)

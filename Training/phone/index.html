@@ -42,14 +42,20 @@
     <div class="dimensions">
       <div><label for="width">Columns</label><div class="stepper">
         <button data-field="width" data-dir="-1" aria-label="Fewer columns">−</button>
-        <input id="width" inputmode="numeric" type="number" min="8" max="20" value="12" aria-label="Columns">
+        <input id="width" inputmode="numeric" type="number" min="8" max="30" value="16" aria-label="Columns">
         <button data-field="width" data-dir="1" aria-label="More columns">+</button></div>
       </div>
       <div><label for="height">Rows</label><div class="stepper">
         <button data-field="height" data-dir="-1" aria-label="Fewer rows">−</button>
-        <input id="height" inputmode="numeric" type="number" min="8" max="20" value="12" aria-label="Rows">
+        <input id="height" inputmode="numeric" type="number" min="8" max="30" value="16" aria-label="Rows">
         <button data-field="height" data-dir="1" aria-label="More rows">+</button></div>
       </div>
+    </div>
+    <div class="presets" role="group" aria-label="Square board sizes">
+      <button data-side="16">16×16</button>
+      <button data-side="20">20×20</button>
+      <button data-side="24">24×24</button>
+      <button data-side="30">30×30</button>
     </div>
     <button id="plague" role="switch" aria-checked="true" class="row apart">
       <span class="row"><i class="gem black"></i>The Plague</span>
@@ -72,7 +78,7 @@
   <div class="gamebar row apart">
     <button class="link" id="back" data-icon="back">Dashboard</button>
     <span id="round" aria-live="off"></span>
-    <button class="link" id="zoom" data-icon="zoom">Zoom</button>
+    <button class="link" id="zoom" data-icon="zoom" aria-controls="viewport" aria-pressed="false">Zoom</button>
   </div>
   <div class="arena">
     <div class="game">

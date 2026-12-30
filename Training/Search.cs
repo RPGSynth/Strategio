@@ -167,7 +167,7 @@ sealed class Actor
     readonly Random rng;
     readonly Random deals;
     readonly int min, max, k;
-    readonly bool evaluation;
+    readonly bool evaluation, squareOnly;
     readonly double plagueRate;
     readonly int[] deal = new int[21];
     // At most one new nonterminal node per evaluation. Keep just its value
@@ -180,13 +180,14 @@ sealed class Actor
     float[] finalRow;
     public int DecisionSeat => finalRow == null ? game.Seat : -1;
 
-    public Actor(int seed, int min, int max, int k, double plagueRate, bool evaluation = false)
+    public Actor(int seed, int min, int max, int k, double plagueRate, bool evaluation = false, bool squareOnly = false)
     {
         this.min = min;
         this.max = max;
         this.k = k;
         this.plagueRate = plagueRate;
         this.evaluation = evaluation;
+        this.squareOnly = squareOnly;
         rng = new Random(seed ^ 0x135799);
         deals = new Random(seed);
     }
@@ -203,7 +204,7 @@ sealed class Actor
         bool enabled = deals.NextDouble() < plagueRate;
         int low = enabled ? Math.Max(min, Rules.Minimum) : min;
         int w = deals.Next(low, max + 1);
-        int h = deals.Next(2) == 0 ? w : deals.Next(low, max + 1);
+        int h = squareOnly || deals.Next(2) == 0 ? w : deals.Next(low, max + 1);
         var rules = new Rules { Width = w, Height = h, Players = 2, PlagueEnabled = enabled };
         game = new Match(rules, deals.Next(), deals.Next(2));
         Array.Clear(deal);

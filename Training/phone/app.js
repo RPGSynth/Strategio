@@ -11,6 +11,7 @@ const icons = {
   rotate:"M21 10a9 9 0 1 0-2 8 M21 4v6h-6",
   flip:"M12 3v18M8 6 2 18h6zM16 6l6 12h-6z",
   zoom:"M16 16l5 5M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0M10 7v6m-3-3h6",
+  fit:"M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6",
   sword:"M4 20 18 6m-9 5 6-7 6-1-1 6-7 6M4 11l9 9",
   cross:"M5 5l14 14M19 5 5 19"
 };
@@ -29,7 +30,7 @@ let key = fragment || read("key") || "";
 const query=new URLSearchParams(location.search);
 const autoWatch=query.get("watch")==="1";
 const side=Number(query.get("size"));
-const preset=autoWatch && Number.isInteger(side) && side>=8 && side<=20;
+const preset=autoWatch && Number.isInteger(side) && side>=+$("width").min && side<=+$("width").max;
 const withPlague=query.get("plague")!=="0";
 const clientKey=preset ? "watchClient."+side+"."+Number(withPlague) : autoWatch?"watchClient":"client";
 // Opening a keyed preset starts a fresh table. Reloading the page resumes it.
@@ -72,6 +73,7 @@ $("help").onclick=()=>dialog("How to play",
   "<p><strong>Head-to-head selection.</strong> A challenger takes the title only if it wins more games than it loses against the champion. Shared victories and Plague wins count for neither side. The champion keeps the title if the series is tied.</p>"+
   "<p><strong>Refresh policy.</strong> The champion card shows the training step and the number of games completed by that step. New matches load the latest champion automatically. Tap Refresh policy during a match to update the next AI move without resetting the board.</p>"+
   "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Tap again to adjust. Cancel clears the preview for free. Confirming spends the shape and makes the move final.</p>"+
+  "<p><strong>Large boards.</strong> Tap Zoom to enlarge your preview or the latest move. Drag to pan, then tap Fit to see the whole board.</p>"+
   "<p><strong>Deal size.</strong> Each player gets one shape per round. There is one round for every six board squares, or eight with the Plague. The deal splits leftover squares evenly by enlarging some shapes. If the board has an odd number of squares, one stays unallocated. Skips, tactics and tight spaces can leave more squares open.</p>"+
   "<p><strong>Attack.</strong> In Tactics, preview your shape beside a red or black piece of equal or smaller size. Tap the target, then confirm. An unshielded target disappears and your shape stays. Skip your next turn against red. Attacking black costs no future turns.</p>"+
   "<p><strong>After a hit.</strong> Losing a piece leaves your other pieces open to attack immediately. A shield protects only the piece you reinforce.</p>"+
@@ -191,13 +193,18 @@ function art() {
 }
 function dimensions() {
   for(const name of ["width","height"]) {
-    const n=Number($(name).value);
-    $(name).value=Math.max(8,Math.min(20,Math.round(n)||12));
-    if(!preset)store(name,$(name).value);
+    const input=$(name);
+    const n=input.value==="" ? +input.defaultValue : Math.round(input.valueAsNumber);
+    input.value=Math.max(+input.min,Math.min(+input.max,n));
+    if(!preset)store(name,input.value);
   }
   for(const button of document.querySelectorAll(".stepper button")) {
-    const n=Number($(button.dataset.field).value);
-    button.disabled=button.dataset.dir<0 ? n<=8:n>=20;
+    const input=$(button.dataset.field);
+    button.disabled=button.dataset.dir<0 ? input.valueAsNumber<=+input.min : input.valueAsNumber>=+input.max;
+  }
+  for(const button of document.querySelectorAll(".presets button")) {
+    const n=button.dataset.side;
+    button.setAttribute("aria-pressed",String($("width").value===n && $("height").value===n));
   }
   byId("switchText",prefersPlague()?"On":"Off");
   const area=Number($("width").value)*Number($("height").value);
@@ -209,9 +216,13 @@ function dimensions() {
   if(!inGame)art();
 }
 for(const id of ["width","height"]){
-  $(id).value=preset ? String(side) : read(id)||"12";
+  $(id).value=preset ? String(side) : read(id)||$(id).defaultValue;
   $(id).onchange=dimensions;
 }
+document.querySelectorAll(".presets button").forEach(button=>button.onclick=()=>{
+  $("width").value=$("height").value=button.dataset.side;
+  dimensions();
+});
 document.querySelectorAll(".stepper button").forEach(button=>button.onclick=()=>{
   const input=$(button.dataset.field);
   input.value=Number(input.value)+Number(button.dataset.dir);
@@ -376,9 +387,16 @@ function drawTray(){
 }
 function setZoom(next){
   zoom=next;
-  $("viewport").classList.toggle("zoomed",zoom);
-  $("zoom").innerHTML=icon("zoom")+(zoom?"Fit":"Zoom");
-  if(!zoom){$("viewport").scrollLeft=0;$("viewport").scrollTop=0}
+  const view=$("viewport"), board=$("board");
+  view.classList.toggle("zoomed",zoom);
+  $("zoom").innerHTML=zoom?icon("fit")+"Fit":icon("zoom")+"Zoom";
+  $("zoom").setAttribute("aria-pressed",String(zoom));
+  // Center only when entering zoom. Later AI turns leave manual panning intact.
+  const recent=game.lastMove?.cells?.[0] ?? game.lastBlack?.[0];
+  const focus=aim || target || (recent!=null && {x:recent%game.width, y:Math.floor(recent/game.width)});
+  const x=focus?(focus.x+.5)/game.width:.5, y=focus?(focus.y+.5)/game.height:.5;
+  view.scrollLeft=zoom ? x*board.clientWidth-view.clientWidth/2 : 0;
+  view.scrollTop=zoom ? y*board.clientHeight-view.clientHeight/2 : 0;
   paint();
 }
 $("zoom").onclick=()=>setZoom(!zoom);
@@ -505,6 +523,7 @@ function render(){
   $("scores").innerHTML=stat("blue",g.watch?"Azure":"You",scores[0],type)+stat("red","Crimson",scores[1],type)+(g.plague?stat("black","Plague",g.plagueScore,"points"):"");
   $("board").style.aspectRatio=g.width+" / "+g.height;
   $("board").style.setProperty("--ratio",g.width/g.height);
+  $("board").style.setProperty("--columns",g.width);
   const end=g.scouting||g.finished;
   document.body.classList.toggle("watching",g.watch);
   visible("controls",!end&&!g.watch); visible("outcome",end&&!g.watch);
