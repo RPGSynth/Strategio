@@ -884,7 +884,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 0
+  m_IsActive: 1
 --- !u!224 &309298381
 RectTransform:
   m_ObjectHideFlags: 0
@@ -1081,8 +1081,8 @@ MonoBehaviour:
   paletteRenderer: {fileID: 1974764706}
   scoring: {fileID: 1192221431}
   paletteButton: {fileID: 0}
-  boardViewMargin: 100
-  paletteViewMargin: 100
+  boardViewMargin: 10
+  paletteViewMargin: 10
   palettePickMask:
     serializedVersion: 2
     m_Bits: 8
@@ -1214,7 +1214,6 @@ MonoBehaviour:
   spawnCount: 75
   minCells: 1
   maxCells: 5
-  rarityMaxFactor: 1.1
   marginWorld: 0.5
   yOffset: 0
   gapCells: 1
@@ -1759,14 +1758,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   board: {fileID: 144255875}
-  clampRenderer: {fileID: 0}
+  clampRenderer: {fileID: 144255877}
   clampToBoard: 1
   clampPadding: 0.1
   panSpeed: 8
   smoothTime: 0.12
   zoomSpeed: 8
   minOrthoSize: 1.5
-  voidMargin: 5
+  voidMargin: 1
+  resetViewMargin: 1
 --- !u!1 &1192221430
 GameObject:
   m_ObjectHideFlags: 0
