@@ -35,7 +35,7 @@ class PhoneEngineTests(unittest.TestCase):
                 for plague in (False, True):
                     with self.subTest(width=width, height=height, plague=plague):
                         state = self.start(19, width, height, plague)
-                        self.assertEqual(state["rulesVersion"], "4.6")
+                        self.assertEqual(state["rulesVersion"], "4.7")
                         per_round = 8 if plague else 6
                         rounds = width * height // per_round
                         self.assertEqual(state["rounds"], rounds)
@@ -83,7 +83,7 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertEqual(state["skipsNext"], [n > 0 for n in state["skipCount"]])
         if before["finalRound"]:
             self.assertEqual(move["kind"], 0)
-        queued = 0 if move["target"] == -2 else {1: 1, 2: 1, 4: 2}.get(move["kind"], 0)
+        queued = 0 if move["target"] == -2 else {1: 1, 4: 2}.get(move["kind"], 0)
         self.assertEqual(queued, state["skipCount"][move["seat"]] + move["skipped"].count(move["seat"]))
         if not state["finished"]:
             self.assertFalse(state["skipsNext"][state["seat"]])
@@ -278,6 +278,28 @@ class PhoneEngineTests(unittest.TestCase):
         fragments = {id_ for id_ in after["ids"] if id_ > 0}
         self.assertCountEqual([after["ids"].count(id_) for id_ in fragments], [1, 3])
 
+    def test_reinforcing_your_piece_spends_a_shape_and_keeps_the_next_turn(self):
+        for plague in (False, True):
+            with self.subTest(plague=plague):
+                state = self.build(self.start(0, plague=plague))
+                while state["seat"] == 1:
+                    state = self.ai(state, build_only=True)
+                # Azure closes round two and opens round three. Any skip
+                # would be applied immediately and hand control to Crimson.
+                self.assertEqual(state["round"], 2)
+                self.assertEqual(state["board"][0], 0)
+                slot = 3
+                after = self.send("move", slot=slot, kind=2, x=1, y=0, targetX=0, targetY=0)
+                self.check_turn(state, after)
+                self.assertEqual(after["tray"], state["tray"][:slot] + state["tray"][slot+1:])
+                self.assertEqual(after["tiles"], state["tiles"])
+                self.assertEqual(after["lastMove"]["cells"], [])
+                self.assertIn(state["ids"][0], after["shields"])
+                self.assertEqual(after["lastMove"]["skipped"], [])
+                self.assertEqual(after["skipCount"], [0, 0])
+                self.assertEqual((after["round"], after["seat"]), (3, 0))
+                self.check_turn(after, self.build(after))
+
     def test_plague_breaks_a_wall_shield_before_converting_the_same_square(self):
         state = self.ai(self.start(69), build_only=True)
         enclosed = self.send("move", slot=5, kind=0, transform=2, x=0, y=0)
@@ -293,12 +315,13 @@ class PhoneEngineTests(unittest.TestCase):
         converted = self.ai(broken, build_only=True)
         self.check_turn(broken, converted)
         self.assertEqual(converted["lastConversions"], [9])
-        # The report includes both conversions around the automatic skip.
-        skipped = self.ai(converted, build_only=True)
-        self.check_turn(converted, skipped)
-        self.assertEqual(skipped["lastMove"]["skipped"], [0])
-        self.assertEqual(skipped["lastConversions"], [17, 18])
-        self.assertEqual(skipped["lastGrowth"], "Convert")
+        # Azure gets its next turn even though the Plague broke its new shield.
+        returned = self.ai(converted, build_only=True)
+        self.check_turn(converted, returned)
+        self.assertEqual(returned["lastMove"]["skipped"], [])
+        self.assertEqual(returned["seat"], 0)
+        self.assertEqual(returned["lastConversions"], [17])
+        self.assertEqual(returned["lastGrowth"], "Convert")
 
     def test_break_or_pierce_a_permanent_shield(self):
         for size, seed, kind in ((12, 2, 1), (12, 2, 4), (8, 5, 1), (8, 5, 4)):

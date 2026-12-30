@@ -59,20 +59,28 @@ static partial class Tests
             "A siege in a fork preserves the live orientation, placement IDs and turn");
         var defense = root.Fork();
         var ally = new Cell(7, 8);
-        Check(defense.Fortify(ally, Beside(defense, ally)) && defense.Fortified(2) && !root.Fortified(2), "Independent shield");
+        Check(defense.Fortify(ally, Beside(defense, ally)) && defense.Fortified(2) && !root.Fortified(2) &&
+            !defense.SkipsNext(1) && defense.Tray(1).Count == root.Bag.Count - 1 &&
+            defense.PlayableTiles(1) == root.PlayableTiles(1) - 5 && defense.Filled == root.Filled &&
+            defense.Turn == root.Turn + 1 && defense.LastBlack.Count == 1,
+            "A fork sacrifices the selected five-tile shape, preserving the next turn and advancing the Plague once");
         Pick(defense, 5);
         var strike = Beside(defense, ally);
         var counter = defense.Fork();
-        Check(counter.Siege(ally, strike) && !counter.Fortified(2) &&
+        Check(counter.Siege(ally, strike) && !counter.Fortified(2) && counter.Seat == 1 &&
+            counter.LastSkipped.SequenceEqual(new[] { 0 }) && !counter.SkipsNext(0) && !counter.SkipsNext(1) &&
             counter.PieceId[7, 8] == 2 && defense.Fortified(2), "Breaking a shield stays local to the fork");
         var pierce = defense.Fork();
         Check(pierce.Siege(ally, strike, pierce: true) && !pierce.Fortified(2) && pierce.TileCount(1) == 0 &&
-            pierce.LastSkipped.SequenceEqual(new[] { 0, 1 }) && pierce.SkipCount(0) == 1 && defense.Fortified(2),
-            "Both seats skip once, leaving the attacker one more skip in this fork");
+            pierce.LastSkipped.SequenceEqual(new[] { 0 }) && pierce.SkipCount(0) == 1 && defense.Fortified(2) &&
+            pierce.Seat == 1 && !pierce.SkipsNext(1) && pierce.LastBlack.Count == 2,
+            "Only the attacker skips and owes another skip, with one outbreak per scheduled turn");
         Check(defense.Siege(ally, strike, pierce: true) && SamePosition(pierce, defense),
             "Committing the piercing attack reproduces the predicted turn order and Plague draws");
-        Check(defense.Pass() && defense.SkipCount(0) == 0 && pierce.SkipCount(0) == 1,
-            "The remaining skip belongs to each branch independently");
+        Check(defense.Pass() && defense.Seat == 1 && defense.LastSkipped.Count == 0 &&
+            defense.SkipCount(0) == 1 && defense.Pass() && defense.LastSkipped.SequenceEqual(new[] { 0 }) &&
+            defense.SkipCount(0) == 0 && pierce.SkipCount(0) == 1,
+            "The defender keeps both back-to-back turns and only this branch resolves the second skip");
         var scout = root.Fork();
         Check(scout.Scout() && scout.Fork().Scouting, "Copy scouting state");
         var exit = scout.Fork();

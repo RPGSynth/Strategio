@@ -126,8 +126,8 @@ namespace Strategio
                                 "Only a shield protects a piece, even while you skip turns.");
                             Row(2, "Attacking a shield", "Skip one turn to break a rival's shield or two to remove the piece",
                                 "as well. You never skip a turn for attacking a black piece.");
-                            Row(3, "Fortify   /   G", "Sacrifice a shape beside a piece to give it one shield until broken.",
-                                "Skip one turn to shield your own piece. Black pieces cost no skips.");
+                            Row(3, "Fortify   /   G", "Sacrifice a shape beside your own piece or a black piece.",
+                                "The target gets one shield until broken. You keep your next turn.");
                             Row(4, "Final round", "Only building is allowed. Any skips you owe still apply.",
                                 "Until then, T spends a shape to scout. P discards a shape to pass.");
                             Row(5, "Confirm or cancel", "Review the target and turn cost before you confirm. Esc cancels",

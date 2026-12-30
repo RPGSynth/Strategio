@@ -19,7 +19,7 @@ from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
 # This identifies game rules, independently of the evaluation method.
-EVAL_RULES = 11
+EVAL_RULES = 12
 
 
 def arguments():

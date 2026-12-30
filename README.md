@@ -22,7 +22,7 @@ Pick a shape from your tray, rotate or flip it, then click a square to **preview
 
 Review the placement, target and skip cost, then click **Confirm** or press **Enter**. Choose **Cancel** or press **Esc** to return to the tray with the same shape, orientation and target. Previewing never spends a turn or reveals a new Plague draw. **Confirmed moves are final.**
 
-Each action uses your current turn and the selected shape. **Tactics against black pieces never cost a future turn.** Against player pieces, a siege or fortification costs one future turn and piercing a shield costs two.
+Each action uses your current turn and the selected shape. **Fortifying costs no future turns**, whether you shield your own piece or a black piece. Only attacks on a rival cost future turns. Skip one for a siege or shield break, or two to pierce a shield.
 
 The deal limits the total number of tiles to the board area. If no shape from your remaining tray fits anywhere, even after rotation and reflection, you can build one square with a shape. This keeps every seat in play even at 4 × 4 with 16 players in classic mode. **Each player must build on their final scheduled turn unless they already owe a skip.** This also applies to a one-round match. The game ends as soon as the last scheduled turn is resolved.
 
@@ -71,11 +71,11 @@ For both siege and fortification, the selected shape must fit on empty squares a
 | Siege | Remove the unshielded target | 1 | 0 |
 | Break shield | Remove only the shield | 1 | 0 |
 | Pierce shield | Remove the shield and the target | 2 | 0 |
-| Fortify | Sacrifice your shape to shield the target | 1 | 0 |
+| Fortify | Sacrifice your shape to shield the target | 0 | 0 |
 
 - **Attack** a rival or black piece with an equal or larger shape. Your attacking shape stays on the board. If the target has a shield, choose **Break** or **Pierce** before confirming. A piece that loses its shield is immediately open to attack.
 - **Fortify** one of your pieces or a black piece with any fitting shape. Your selected shape disappears. Only the target gains a shield. Shields last until broken and cannot stack. Other pieces can still be attacked while you owe skips.
-- **Penultimate round** allows all black tactics, including piercing. Against player pieces, only tactics costing one turn remain available. **Final round** allows only building, even against the Plague. Existing skips resolve automatically.
+- **Penultimate round** allows every tactic except piercing a rival's shield. You can fortify and still build on your last turn. **Final round** allows only building, even against the Plague. Existing skips resolve automatically.
 - **Scout** spends a shape to see the territory map and scores. Other players can look away while the scout reviews the map. End scouting to hide it and hand over the board. During normal play the roster shows tile counts.
 - **Pass** discards your selected shape. Pass and Scout are unavailable in the final round.
 

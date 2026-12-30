@@ -140,33 +140,62 @@ static partial class Tests
         Check(m.Siege(start, adjacent) && m.Filled == 5 && m.TileCount(0) == 0 && m.Map.Scores[0] == 0,
             "Remove the whole shape when the attacking placement touches its opposite end");
 
+        // AB BA AB. A closes round two and opens round three. An accidental
+        // skip here would be consumed immediately and leave no pending debt.
+        m = Fresh();
+        Pick(m, 1);
+        Check(m.Place(a) && m.Pass() && m.Pass() && m.Seat == 0, "A closes round two");
+        Pick(m, 2);
+        Check(m.Fortify(a, Beside(m, a)) && m.Turn == 4 && m.Round == 3 && m.Seat == 0 &&
+            m.LastSkipped.Count == 0 && !m.SkipsNext(0) && m.Bag.Count == 23 && m.Filled == 1,
+            "A defender keeps a back-to-back turn after sacrificing a domino");
+        Pick(m, 1);
+        Check(m.Place(b) && m.PieceId[7, 8] == 5 && m.Fortified(1) && !m.Fortified(5),
+            "The next build belongs to the defender and does not inherit the shield");
+
         // Seed 1 orders the first three rounds ABC, BCA, CAB.
         m = new Match(new Rules { Width = 25, Height = 25, Players = 3, Rounds = 25, PlagueEnabled = false }, 1);
         Pick(m, 1);
         Check(m.Place(a) && m.Pass() && m.Pass() && m.Pass() && m.Pass() && m.Seat == 0, "Three-seat setup");
         Pick(m, 1);
-        Check(!m.Siege(a, b) && !m.Fortify(a, new Cell(8, 8)) && m.Fortify(a, b) && m.Fortified(1) &&
-            m.SkipCount(0) == 1 && m.TileCount(0) == 1 && m.Tray(0).Count == 23 && m.LastPlaced == 0 &&
-            m.Board[b.x, b.y] == -1, "Fortify spends the adjacent shape and skips a turn without adding material");
+        var paid = m.Hand;
+        int playable = m.PlayableTiles(0);
+        Check(!m.Siege(a, b) && !m.Fortify(a, new Cell(8, 8)) && m.TacticSkipCost(a) == 0 &&
+            m.Fortify(a, b) && m.Fortified(1) && m.Turn == 6 && m.LastSkipped.Count == 0 &&
+            !m.SkipsNext(0) && m.TileCount(0) == 1 && m.Tray(0).Count == 23 && !m.Tray(0).Contains(paid) &&
+            m.PlayableTiles(0) == playable - paid.Cells.Length && m.LastPlaced == 0 && m.Board[b.x, b.y] == -1,
+            "Fortify spends exactly the adjacent shape without adding material or losing a future placement");
         var held = m.Fork();
-        Check(held.Pass() && held.LastSkipped.SequenceEqual(new[] { 0 }) && held.Pass() && held.Seat == 0 &&
-            held.Fortified(1), "A shield lasts through its owner's next playable turn");
+        Check(held.Pass() && held.LastSkipped.Count == 0 && held.Seat == 0 && held.Turn == 7 &&
+            held.Fortified(1), "The shield owner takes the next scheduled turn");
         Pick(held, 1);
-        Check(!held.Fortify(a, b) && held.Pass() && held.Fortified(1), "Shields persist without stacking");
+        Check(!held.Fortify(a, b) && held.Bag.Count == 23 && held.Place(b) && held.Fortified(1),
+            "Shields persist without stacking, and a rejected second shield leaves the build available");
 
         Pick(m, 1);
         var pierce = m.Fork();
         Check(m.Seat == 2 && m.Siege(a, c) && m.Filled == 2 && !m.Fortified(1) && m.PieceId[7, 7] == 1 &&
             m.PieceId[8, 7] == 7 && m.SkipCount(2) == 1,
             "Breaking a shield leaves both pieces and costs one skip");
-        var follow = m.Fork();
-        Pick(follow, 1);
-        Check(follow.Seat == 1 && follow.Siege(a, b) && follow.TileCount(0) == 0,
-            "Another player can immediately attack the exposed piece");
-        Check(m.LastSkipped.SequenceEqual(new[] { 0 }) && m.Pass() && m.Seat == 0,
-            "The original player may act after paying the fortification skip");
+        Check(m.LastSkipped.Count == 0 && m.Seat == 0 && m.Turn == 7,
+            "Breaking the shield does not deprive its owner of a response");
         Pick(m, 1);
-        Check(m.Fortify(a, b) && m.Fortified(1), "A piece may be reinforced again after its shield breaks");
+        Check(m.Fortify(a, b) && m.Fortified(1) && !m.SkipsNext(0) && m.SkipsNext(2),
+            "Renewing a broken shield leaves only the attacker's skip in place");
+
+        // B opens round two. C can break B's shield and A can attack the
+        // same piece immediately, without a new immunity window for B.
+        var follow = new Match(m.Setup, 1);
+        Check(follow.Pass(), "Reach B's first placement");
+        Pick(follow, 1);
+        Check(follow.Place(a) && follow.Pass() && follow.Seat == 1, "B builds and opens the next round");
+        Pick(follow, 1);
+        Check(follow.Fortify(a, b) && !follow.SkipsNext(1) && follow.Seat == 2, "B shields its piece");
+        Pick(follow, 1);
+        Check(follow.Siege(a, c) && !follow.Fortified(2) && follow.PieceId[7, 7] == 2, "C breaks B's shield");
+        Pick(follow, 1);
+        Check(follow.Seat == 0 && follow.Siege(a, b) && follow.TileCount(1) == 0,
+            "Another player can immediately attack the exposed piece");
 
         Check(pierce.CanPierce && pierce.Siege(a, c, pierce: true) && !pierce.Fortified(1) &&
             pierce.TileCount(0) == 0 && pierce.TileCount(2) == 1 && pierce.SkipCount(2) == 2,
@@ -213,16 +242,19 @@ static partial class Tests
             m = new Match(new Rules { Players = 2, Rounds = rounds, PlagueEnabled = false }, 9);
             Pick(m, 1); Check(m.Place(a), "Opening placement");
             Pick(m, 1); Check(m.Place(b), "Set up shielding cost test");
-            Check(m.Fortify(b, Beside(m, b)), "Guard a piece in round two");
+            Check(m.Fortify(b, Beside(m, b)) && !m.SkipsNext(1) && m.Tray(1).Count == rounds - 2,
+                "Guard a piece in round two without forfeiting round three");
             var anchor = Beside(m, b);
             bool enough = rounds == 4;
             if (!enough)
             {
                 var guarded = m.Fork();
-                Check(Build(guarded) && guarded.Seat == 0 && guarded.SkipsNext(1), "Enter the final round with a defended rival");
+                Check(Build(guarded) && guarded.Seat == 0 && !guarded.SkipsNext(1), "Enter the final round with a defended rival");
                 CheckFinalTarget(guarded, b);
-                Check(Build(guarded) && guarded.Finished && guarded.Fortified(2) &&
-                    guarded.LastSkipped.SequenceEqual(new[] { 1 }), "Final shield survives and its owner's skip is paid");
+                Check(Build(guarded) && guarded.Seat == 1 && guarded.Turn == 5 && guarded.LastSkipped.Count == 0,
+                    "Fortifying in the penultimate round preserves the final build");
+                Check(Build(guarded) && guarded.Finished && guarded.Fortified(2) && guarded.Tray(1).Count == 0,
+                    "Final shield survives its owner's last build");
             }
             Check(m.CanPierce == enough && (m.TacticError(anchor, b, false, pierce: true) == null) == enough &&
                 m.Siege(b, anchor, pierce: true) == enough, "Piercing requires at least two future slots");
@@ -230,16 +262,24 @@ static partial class Tests
             {
                 Check(m.Fortified(2) && m.Siege(b, anchor) && !m.Fortified(2),
                     "With one future slot the player can still break the shield");
-                Check(m.Finished && m.LastActionTurn == 4 && m.LastSkipped.SequenceEqual(new[] { 0, 1 }),
-                    "Both players can owe their last slots without receiving a free build");
+                Check(m.FinalRound && m.Seat == 1 && m.LastActionTurn == 4 && m.LastSkipped.SequenceEqual(new[] { 0 }) &&
+                    Build(m) && m.Finished, "Only the attacker loses the final slot after breaking a shield");
             }
             else
             {
-                Check(m.FinalRound && m.Seat == 1 && m.SkipCount(0) == 1 && Build(m) && m.Finished &&
+                Check(m.Round == 3 && m.Seat == 1 && m.LastSkipped.SequenceEqual(new[] { 0 }) &&
+                    m.SkipCount(0) == 1 && Build(m) && m.FinalRound && m.Seat == 1 && Build(m) && m.Finished &&
                     m.LastSkipped.SequenceEqual(new[] { 0 }) && m.SkipCount(0) == 0,
-                    "The second cost of a pierce still consumes the final slot");
+                    "Piercing costs two turns while the defender keeps both remaining builds");
             }
         }
+
+        m = new Match(new Rules { Players = 2, Rounds = 3, PlagueEnabled = false }, 9);
+        Pick(m, 1); Check(m.Place(a), "Build a target for B");
+        Pick(m, 1); Check(m.Place(b), "Build a target for A");
+        Check(m.Siege(a, Beside(m, a)) && m.SkipsNext(1) && m.Siege(b, Beside(m, b)) &&
+            m.Finished && m.LastActionTurn == 4 && m.LastSkipped.SequenceEqual(new[] { 0, 1 }),
+            "Both players can owe their last slots after attacks without receiving a free build");
     }
 
     static bool Build(Match m, int start = 0)
@@ -523,7 +563,8 @@ static partial class Tests
             Tap(856, 420);
             Check(!m.Fortified(2) && m.Turn == 2, "No shield before confirmation");
             Frame("Enter");
-            Check(m.Fortified(2) && m.Turn == 3 && m.Filled == 2, "Fortify through the board");
+            Check(m.Fortified(2) && m.Turn == 3 && m.Filled == 2 && !m.SkipsNext(m.LastActor) &&
+                m.Tray(m.LastActor).Count == 8, "Fortify through the board without losing the next turn");
             Pick(m, 1); Frame("X"); Tap(811, 420); Tap(811, 465);
             Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2), "Attacking a shield asks for the cost before spending");
             Frame("Enter"); Tap(1384, 755);
@@ -533,9 +574,10 @@ static partial class Tests
             Tap(811, 465); Frame(pierce ? "2" : "1");
             Check(m.Turn == 3 && m.Fortified(2), "Choosing a shield attack alone does not commit it");
             Tap(1384, 755);
-            Check(m.Turn == 6 && m.Filled == (pierce ? 2 : 3) && !m.Fortified(2) &&
+            Check(m.Turn == 5 && m.Filled == (pierce ? 2 : 3) && !m.Fortified(2) &&
                 m.SkipCount(m.LastActor) == (pierce ? 1 : 0) &&
-                m.LastSkipped.Count == 2, "Shield preview commits only the chosen attack");
+                m.LastSkipped.SequenceEqual(new[] { m.LastActor }) && m.Seat != m.LastActor &&
+                !m.SkipsNext(m.Seat), "Shield preview charges only the chosen attack and leaves the defender next");
         }
         app = new Table(canvas) { Seed = 312 };
         app.Options.Width = 64; app.Options.Height = 64; app.Options.Players = 16;

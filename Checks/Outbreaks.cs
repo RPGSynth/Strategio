@@ -78,11 +78,16 @@ static partial class Tests
         Check(new SelfPlay.Choice(2, 0, 3, 0, 2, 2, 0).Apply(protectedWall) &&
             protectedWall.LastShieldBreaks.SequenceEqual(new[] { new Cell(1, 1) }) &&
             protectedWall.LastBlack.Count == 0 && protectedWall.Filled == 5 && protectedWall.Map.Plagued == 3 &&
-            !protectedWall.Fortified(2) && protectedWall.PendingBreach.HasValue, "First hit spends the shield only");
+            !protectedWall.Fortified(2) && protectedWall.PendingBreach.HasValue &&
+            !protectedWall.SkipsNext(1) && protectedWall.Tray(1).Count == 2,
+            "First hit spends the shield only, leaving the defender's next turn intact");
         var retry = protectedWall.Fork(127);
         Check(retry.Pass() && retry.LastConversions.SequenceEqual(protectedWall.LastShieldBreaks) &&
             retry.Map.Plagued == 4 && retry.Filled == 4 && !retry.PendingBreach.HasValue &&
             protectedWall.Board[1, 1] == 1, "Second hit converts exactly the original tile");
+        Check(retry.Pass() && retry.Turn == 5 && retry.Seat == 1 && retry.LastSkipped.Count == 0 &&
+            retry.LastBlack.Count == 1 && retry.Map.Plagued == 5,
+            "A shield consumed by the Plague does not skip its owner or trigger an extra outbreak");
 
         // A single real placement seals the starting tile and is then cut
         // in two. Removing one remnant must never erase the other or black.

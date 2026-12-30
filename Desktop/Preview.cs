@@ -82,6 +82,7 @@ namespace Strategio
             {
                 int turn = duel.Turn;
                 int actor = duel.Seat;
+                int hand = duel.Bag.Count;
                 bool penultimate = duel.Round == duel.Setup.Deal - 1;
                 bool choice = !shield && duel.Fortified(opening);
                 int before = duel.Filled;
@@ -89,8 +90,8 @@ namespace Strategio
                 for (int slot = 0; slot < duel.Bag.Count; slot++)
                 {
                     Render("", (slot + 1).ToString());
-                    for (int x = 0; x < 16; x++)
-                        for (int y = 0; y < 16; y++)
+                    for (int x = 0; x < duel.Setup.Width; x++)
+                        for (int y = 0; y < duel.Setup.Height; y++)
                         {
                             var anchor = new Cell(x, y);
                             if (duel.TacticError(anchor, target, shield, pierce) != null) continue;
@@ -98,10 +99,12 @@ namespace Strategio
                             if (duel.Turn != turn) throw new InvalidOperationException("Picking a target spent a turn.");
                             var pivot = anchor + duel.Footprint.Pivot;
                             int cost = duel.Footprint.Cells.Length;
-                            if (!penultimate)
+                            if (!penultimate && opening < 0)
                                 Render(shield ? "Reinforce" : choice ? "TargetShield" : "AttackSeed", "", X(pivot.x), Y(pivot.y));
                             Render("", "", X(pivot.x), Y(pivot.y), true);
-                            if (duel.Turn != turn || duel.Filled != before || duel.Fortified(opening) != choice)
+                            if (shield && !penultimate)
+                                Render(opening < 0 ? "FortifyPlague" : "FortifyOwn");
+                            if (duel.Turn != turn || duel.Bag.Count != hand || duel.Filled != before || duel.Fortified(opening) != choice)
                                 throw new InvalidOperationException("A tactic preview changed the board.");
                             if (choice)
                             {
@@ -119,14 +122,14 @@ namespace Strategio
                                     throw new InvalidOperationException("Choosing an attack must wait for confirmation.");
                             }
                             Render("", "", 1384, 755, true);
-                            if (duel.Turn != turn + 1 || duel.SkipCount(actor) != 0 ||
+                            if (duel.Turn != turn + 1 || duel.SkipCount(actor) != 0 || duel.Tray(actor).Count != hand - 1 ||
                                 duel.Filled != before + (shield ? 0 : cost) - duel.LastConversions.Count ||
                                 duel.Fortified(opening) != shield)
-                                throw new InvalidOperationException("Black target, shield or turn cost mismatch.");
+                                throw new InvalidOperationException("Tactic target, shape or turn cost mismatch.");
                             return;
                         }
                 }
-                throw new InvalidOperationException("No placement beside the Plague.");
+                throw new InvalidOperationException("No placement beside the target.");
             }
             StartTactics();
             PlayTactic(false);
@@ -305,8 +308,20 @@ namespace Strategio
             app = new Table(r.Canvas) { Seed = 3 };
             Render("", "", 432, 271, true);
             Render("Classic");
+            app.Options.Players = 2;
             Render("", "Enter");
             if (app.Game.Setup.PlagueEnabled) throw new InvalidOperationException("Switch did not disable Plague.");
+
+            // The second player opens round two and shields their own piece.
+            duel = app.Game;
+            BuildNext(0);
+            BuildNext(128);
+            opening = duel.LastPlaced;
+            target = duel.PieceCells(opening)[0];
+            if (duel.Board[target.x, target.y] != duel.Seat || duel.TacticSkipCost(target) != 0)
+                throw new InvalidOperationException("Protecting your own piece must keep your next turn.");
+            PlayTactic(true);
+            Render("Protected");
         }
     }
 }

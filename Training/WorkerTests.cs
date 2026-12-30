@@ -324,7 +324,9 @@ static class WorkerTests
                         bool breached = conversions.Any(p => game.PieceId[p.x, p.y] == id) ||
                             branch.LastShieldBreaks.Any(p => game.PieceId[p.x, p.y] == id);
                         int paid = branch.LastSkipped.Count(p => p == seat) + branch.SkipCount(seat);
-                        Check(paid == (id < 0 ? 0 : move.Kind == 4 ? 2 : 1), "skip cost depends on target");
+                        int expectedCost = id < 0 || move.Kind == 2 ? 0 : move.Kind == 4 ? 2 : 1;
+                        Check(paid == expectedCost && game.TacticSkipCost(new Cell(move.TargetX, move.TargetY), move.Kind == 4) == paid,
+                            "only attacks on rival pieces cost future turns");
                         if (move.Kind == 4)
                             Check((id < 0 || game.Round <= game.Setup.Deal - 2) && game.Fortified(id) && !branch.Fortified(id) &&
                                 branch.PieceId[move.TargetX, move.TargetY] != id, "piercing kills a shielded target");
@@ -336,7 +338,8 @@ static class WorkerTests
                             if (id < 0) blackBreaks++;
                         }
                         if (move.Kind == 2)
-                            Check(!game.Fortified(id) && branch.Fortified(id) == !breached &&
+                            Check(branch.Tray(seat).Count == game.Tray(seat).Count - 1 &&
+                                !game.Fortified(id) && branch.Fortified(id) == !breached &&
                                 branch.TileCount(seat) == game.TileCount(seat) - conversions.Count(p => game.Board[p.x, p.y] == seat),
                                 "sacrificed reinforcement and subsequent wall conversions");
                         if (turn == 0)

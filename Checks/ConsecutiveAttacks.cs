@@ -38,8 +38,11 @@ static partial class Tests
         Build(m, 2, 1, 5, 2);
         Build(m, 1, 3, 0, 3);
         Pick(m, 1);
-        Check(m.Fortify(new Cell(5, 2), new Cell(6, 2)), "Set up a shield");
+        Check(m.Fortify(new Cell(5, 2), new Cell(6, 2)) && !m.SkipsNext(2), "Set up a shield");
         Build(m, 0, 2, 2, 0);
+        Pick(m, 2);
+        Check(m.Seat == 2 && m.Turn == 6 && m.Fortified(3) && m.Pass(),
+            "C retains the turn after fortifying, leaving the shield for A's later pierce");
         Build(m, 0, 3, 7, 0);
         Build(m, 1, 3, 10, 0);
         Pick(m, 5);

@@ -74,8 +74,9 @@ static partial class Tests
         CheckPreview(m, before, "Cancelling a fortification");
         Check(!m.Fortified(2), "A cancelled fortification leaves no shield");
         Tap(720, 420); Frame("Enter");
-        Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2) && m.SkipsNext(m.LastActor),
-            "Repositioning after Escape retains the target and spends the shape only on confirmation");
+        Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2) && !m.SkipsNext(m.LastActor) &&
+            m.LastSkipped.Count == 0 && m.Tray(m.LastActor).Count == before.Bag.Count - 1 &&
+            m.PieceId[6, 7] == 0, "Confirming a repositioned fortification spends one shape without a build or skip");
         Pick(m, 1); Frame("X"); Tap(765, 420);
         before = m.Fork();
         Tap(765, 465); Frame("Enter"); Tap(1384, 755);
@@ -86,8 +87,9 @@ static partial class Tests
         Tap(765, 465); Frame("Enter");
         CheckPreview(m, before, "Cancelling clears the previous shield choice");
         Tap(1384, 525); Frame("Enter");
-        Check(m.LastActionTurn == 4 && m.Filled == 3 && !m.Fortified(2) && m.PieceId[7, 7] == 2,
-            "The final choice breaks only the shield");
+        Check(m.LastActionTurn == 4 && m.Filled == 3 && !m.Fortified(2) && m.PieceId[7, 7] == 2 &&
+            m.LastSkipped.SequenceEqual(new[] { m.LastActor }) && m.Seat == m.Board[7, 7],
+            "Breaking only the shield skips the attacker and returns control to the defender");
 
         m = Start(plague: true);
         var target = m.LastBlack[0];

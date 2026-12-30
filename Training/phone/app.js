@@ -76,7 +76,7 @@ $("help").onclick=()=>dialog("How to play",
   "<p><strong>Attack.</strong> In Tactics, preview your shape beside a red or black piece of equal or smaller size. Tap the target, then confirm. An unshielded target disappears and your shape stays. Skip your next turn against red. Attacking black costs no future turns.</p>"+
   "<p><strong>After a hit.</strong> Losing a piece leaves your other pieces open to attack immediately. A shield protects only the piece you reinforce.</p>"+
   "<p><strong>Shielded targets.</strong> Break removes only the shield. Pierce removes both shield and piece. Against red, Break costs one future turn and Pierce requires two. Against black, both cost zero future turns. Your attacking shape stays.</p>"+
-  "<p><strong>Reinforce.</strong> Sacrifice your shape beside a blue or black piece to shield it. You skip your next turn only for a blue target. Shields last until broken and cannot stack.</p>"+
+  "<p><strong>Reinforce.</strong> Sacrifice your shape beside a blue or black piece to shield it. You keep your next turn. Shields last until broken and cannot stack.</p>"+
   "<p><strong>Pass or Scout.</strong> Check the piece you will spend before confirming. Both use this turn. Scout also reveals the territory map and exact scores.</p>"+
   "<p><strong>Final round.</strong> All tactics close, including Pass and Scout. Any skips you owe still apply. If you have a turn, place a shape.</p>"+
   "<p><strong>Win territory.</strong> Seal every path to the board edge to form a pocket. Diagonal gaps do not count. Intact walls keep neighboring pockets separate. Only the outer wall votes, once per tile. A detached piece blocks squares without voting. A detached ring can win its own interior. The color with the most votes claims the empty squares. Tied leaders split them equally.</p>"+
@@ -163,7 +163,7 @@ async function request(op, params={}, enter=false) {
     schedule();
   }
 }
-function previousRules(){return game && game.rulesVersion!=="4.6"}
+function previousRules(){return game && game.rulesVersion!=="4.7"}
 async function connect() {
   if(!/^[a-zA-Z0-9_-]{32}$/.test(key))return blocked();
   await request("status",{},autoWatch||read("playing")==="yes");
@@ -328,7 +328,7 @@ function paint(){
   const ready=!!o.valid;
   $("commit").disabled=!ready;
   const owner=game.board[targetIndex()];
-  const cost=owner===-2?"No skipped turns":kind===4?"Skip two turns":"Skip one turn";
+  const cost=kind===2 || owner===-2?"No skipped turns":kind===4?"Skip two turns":"Skip one turn";
   if(kind)byId("handStatus",o.targetValid?cost:"Choose a target");
   const shielded=(kind===1 || kind===4) && o.targetValid && game.shields.includes(o.targetId);
   visible("shieldChoice",!!shielded);
@@ -559,12 +559,12 @@ $("tactics").onclick=()=>{
   const items=[
     [1,"Attack","Remove a red"+black+" piece or break only its shield. Your shape stays.",!canAttack],
     [4,"Pierce shield","Remove both shield and piece. Your shape stays.",!canPierce],
-    [2,"Reinforce","Sacrifice your shape to shield a blue"+black+" target until the shield breaks.",!canShield],
+    [2,"Reinforce","Sacrifice your shape to shield a blue"+black+" piece. You keep your next turn.",!canShield],
     [3,"Pass turn","Discard your selected piece.",false],
     [5,"Scout territory","Reveal both scores and the territory map for this turn.",false]
   ];
-  const cost=(game.black?"<strong>Black targets cost no future turns.</strong> On player pieces, ":"")+
-    "Attack or Reinforce skips one turn. Pierce skips two.";
+  const cost="Against red, Attack skips one turn and Pierce skips two."+
+    (game.black?" <strong>Black targets cost no future turns.</strong>":"");
   dialog("Tactics",'<p>Touch an edge of your target. Attacks require an equal or larger shape. '+cost+'</p>'+
     items.map(([id,name,desc,off])=>'<button data-tactic="'+id+'" '+(off?'disabled':'')+'>'+name+'<small>'+desc+'</small></button>').join(""),null);
   document.querySelectorAll("[data-tactic]").forEach(b=>b.onclick=()=>{

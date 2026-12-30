@@ -213,8 +213,9 @@ namespace Strategio
         public bool CanPierceTarget(Cell target) => CanUseTactics && InBounds(target) &&
             (Board[target.x, target.y] == Plague.Black ||
              (CanPierce && Board[target.x, target.y] >= 0 && Board[target.x, target.y] != Seat));
+        // Only attacks against another player cost future turns.
         public int TacticSkipCost(Cell target, bool pierce = false) =>
-            Board[target.x, target.y] == Plague.Black ? 0 : pierce ? 2 : 1;
+            Board[target.x, target.y] >= 0 && Board[target.x, target.y] != Seat ? (pierce ? 2 : 1) : 0;
         public bool CanScout => CanAct && !FinalRound;
         public bool CanPass => CanAct && !FinalRound;
         public int Remaining => TotalTurns - Turn;
@@ -609,7 +610,7 @@ namespace Strategio
             // Placement establishes contact. The paid shape leaves the tray
             // without becoming a wall or adding territory.
             shields.Add(id);
-            return Commit(skipCost: TacticSkipCost(target));
+            return Commit();
         }
 
         public bool Scout()

@@ -355,7 +355,8 @@ namespace Strategio
             if (Game.SingleFallback) hint = "No shape fits. Place a single tile with any shape.";
             if (Game.Finished) hint = "Match complete";
             if (removing) hint = "Siege   /   Pick an outlined target, then place your shape beside it.";
-            if (fortifying) hint = "Fortify   /   Choose a piece, then sacrifice a shape beside it.";
+            if (fortifying) hint = Game.Setup.PlagueEnabled ? "Fortify   /   Choose your own piece or a black piece." :
+                "Fortify   /   Choose one of your pieces.";
             if (tactical && !eligible && aimed == 0)
                 hint = removing ? "No target in view. Try a larger shape." : "No piece in view can take a shield.";
             if (aimed != 0)
@@ -720,11 +721,11 @@ namespace Strategio
             if (Button(x + 170, 727, 158, 56, fortifying ? "Cancel" : "Fortify", false, fortifying ? "x" : "shield", CanAim(true))) Aim(true);
             if (removing || fortifying)
             {
-                string cost = !marked.HasValue && Game.Map.Plagued > 0 ? "No skips for black targets." :
-                    marked.HasValue && Game.TacticSkipCost(marked.Value) == 0 ?
-                        (fortifying ? "Spend this shape. No skips." : "No turns skipped.") :
+                string cost = fortifying ? "Spend this shape. No skips." :
+                    !marked.HasValue && Game.Map.Plagued > 0 ? "No skips for black targets." :
+                    marked.HasValue && Game.TacticSkipCost(marked.Value) == 0 ? "No turns skipped." :
                     ShieldAttack && Game.CanPierceTarget(marked.Value) ? "Choose one or two skips." :
-                    fortifying ? "Spend this shape and skip." : "You skip your next turn.";
+                    "You skip your next turn.";
                 c.Text(cost, x + w / 2, 816, 19, Gold, Bold, .5f);
                 c.Text(marked.HasValue ? "Esc to change the target" : "Esc to cancel", x + w / 2, 845, 17, Muted, Sans, .5f);
             }
