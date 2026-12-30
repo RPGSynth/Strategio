@@ -55,13 +55,13 @@ namespace Strategio
             var target = duel.LastBlack[0];
             int opening = duel.PieceId[target.x, target.y];
             if (opening >= 0 || duel.Fortified(opening)) throw new InvalidOperationException("Expected an unshielded opening piece.");
-            int X(int col) => (int)(426 + 45.25 * (col + .5));
-            int Y(int row) => (int)(81 + 45.25 * (row + .5));
+            int X(int col) => (int)(426 + 724d / app.Game.Setup.Width * (col + .5));
+            int Y(int row) => (int)(81 + 724d / app.Game.Setup.Height * (row + .5));
             void PlayTactic(bool shield, bool pierce = false)
             {
                 int turn = duel.Turn;
                 int actor = duel.Seat;
-                int skips = duel.FinalRound ? 0 : pierce ? 2 : 1;
+                int skips = pierce ? 2 : 1;
                 bool choice = !shield && duel.Fortified(opening);
                 int before = duel.Filled;
                 Render("", shield ? "G" : "X");
@@ -77,12 +77,12 @@ namespace Strategio
                             if (duel.Turn != turn) throw new InvalidOperationException("Picking a target spent a turn.");
                             var pivot = anchor + duel.Footprint.Pivot;
                             int cost = duel.Footprint.Cells.Length;
-                            if (!duel.FinalRound)
+                            if (duel.CanPierce)
                                 Render(shield ? "Reinforce" : choice ? "TargetShield" : "AttackSeed", "", X(pivot.x), Y(pivot.y));
                             Render("", "", X(pivot.x), Y(pivot.y), true);
                             if (choice)
                             {
-                                Render(duel.CanPierce ? "ShieldAttack" : "FinalShield");
+                                Render(duel.CanPierce ? "ShieldAttack" : "PenultimateShield");
                                 if (!duel.CanPierce)
                                 {
                                     Render("", "", 975, 520, true);
@@ -126,12 +126,12 @@ namespace Strategio
             if (duel.PieceId[target.x, target.y] == opening) throw new InvalidOperationException("Direct attack left its target.");
             Render("Pierced");
 
-            // Repeat in the last round, when only shield stripping is affordable.
+            // Both the shield and the attack cost a final-round turn.
             app = new Table(r.Canvas) { Seed = 312 };
             app.Options.Rounds = 4;
             Render("", "Enter");
             duel = app.Game;
-            while (!duel.FinalRound)
+            while (duel.Round < duel.Setup.Deal - 1)
             {
                 Render("", duel.Bag[0].Cells.Length == 5 ? "2" : "1");
                 Render("", "P");
@@ -139,9 +139,28 @@ namespace Strategio
             }
             target = duel.LastBlack[0];
             opening = duel.PieceId[target.x, target.y];
+            int defender = duel.Seat;
             PlayTactic(true);
+            int attacker = duel.Seat;
             PlayTactic(false);
-            if (duel.PieceId[target.x, target.y] != opening) throw new InvalidOperationException("Last-round attack removed a shielded piece.");
+            if (duel.PieceId[target.x, target.y] != opening) throw new InvalidOperationException("Shield break removed its target.");
+            while (!duel.FinalRound) { Render("", "P"); Render("", "Enter"); }
+            Render("BuildOnly", "G");
+            int builds = 0;
+            while (!duel.Finished)
+            {
+                if (duel.Seat == defender || duel.Seat == attacker || duel.CanUseTactics)
+                    throw new InvalidOperationException("Final round allowed a skipped player or tactics.");
+                foreach (int x in new[] { 1299, 1469 })
+                {
+                    Render("", "", x, 755, true);
+                    if (app.Pointer) throw new InvalidOperationException("Final-round tactic button is active.");
+                }
+                BuildNext(0);
+                builds++;
+            }
+            if (builds != duel.Setup.Players - 2)
+                throw new InvalidOperationException("Expected two final-round skips.");
 
             app = new Table(r.Canvas) { Seed = 1 };
             Render("", "", 215, 420, true); Render("", "", 0, 0, false, "64"); Render("", "Tab");
@@ -163,20 +182,20 @@ namespace Strategio
                 if (app.Game.Turn != 0) Render("", "P");
                 Render("", "Enter");
             }
-            Render("Final");
+            Render("Final", "X");
             void BuildNext(int start)
             {
                 var m = app.Game;
                 int turn = m.Turn;
-                for (int i = 0; i < 64 && m.Turn == turn; i++)
+                for (int i = 0; i < m.Board.Length && m.Turn == turn; i++)
                 {
-                    int pos = (i + start) % 64;
-                    var q = new Cell(pos % 8, pos / 8);
+                    int pos = (i + start) % m.Board.Length;
+                    var q = new Cell(pos % m.Setup.Width, pos / m.Setup.Width);
                     if (!m.CanPlace(q)) continue;
                     var pivot = q + m.Footprint.Pivot;
-                    Render("", "", (int)(426 + 90.5 * (pivot.x + .5)), (int)(81 + 90.5 * (pivot.y + .5)), true);
+                    Render("", "", X(pivot.x), Y(pivot.y), true);
                 }
-                if (m.Turn == turn) throw new InvalidOperationException("Stalled during a duel.");
+                if (m.Turn == turn) throw new InvalidOperationException("Stalled during a build.");
             }
             while (app.Game.Remaining > 1) BuildNext(0);
             int lastBlack = app.Game.Map.Plagued;

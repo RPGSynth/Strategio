@@ -83,15 +83,15 @@ namespace Strategio
                                 "and it can return anywhere on the board before the next turn.");
                             Row(2, "Black walls win territory", "Every black square scores one point, even inside a rival region.",
                                 "Black tiles also vote for territory. Tied leaders split empty squares.");
-                            Row(3, "Attack or reinforce", "Siege can break a shield or remove a black piece. Fortify protects",
-                                "one piece by sacrificing a shape along its edge.");
+                            Row(3, "Attack or reinforce", "Before the final round, you can attack a black piece or shield it.",
+                                "To shield it, sacrifice a shape along its edge and skip your next turn.");
                             Row(4, "Survive together, win on points", "Your combined score must beat the Plague. It wins ties.",
                                 "If you survive, the highest score wins. Tied leaders share victory.");
                         }
                         else if (!tactics)
                         {
                             Row(0, "Take turns", "You each start with the same shapes. The opening player rotates.",
-                                "You can build, attack or fortify through the final round.");
+                                "In the final round, build unless you owe a skip.");
                             Row(1, "Build your position", "Pick a shape and click an empty spot. Rotate with Q or E and flip",
                                 "with F. If no shape fits anywhere, you can still place one square.");
                             Row(2, "Close a region", "Each exposed tile earns a point. Surround empty cells so they have",
@@ -109,7 +109,7 @@ namespace Strategio
                                 "and the piece together, you must have two turns left to skip.");
                             Row(2, "Fortify   /   G", "Sacrifice a shape beside your own piece or a black piece and skip",
                                 "your next turn. Each piece can hold one shield until it is broken.");
-                            Row(3, "Final round", "You can still siege, break shields or fortify without a turn to skip.",
+                            Row(3, "Final round", "Only building is allowed. Any skips you owe still apply.",
                                 "Until then, T spends a shape to scout. P discards a shape to pass.");
                             Row(4, "Undo   /   U", "Request approval to restore the board just before the last move.",
                                 "A replay, a scouting turn and a finished match cannot be undone.");
@@ -122,11 +122,12 @@ namespace Strategio
                     }
                 case Dialog.ShieldAttack:
                     {
+                        if (!ShieldAttack) { ClearTactic(); Open(Dialog.None); break; }
                         Sheet(768, 500, "Attack a shielded piece");
                         c.Text("Your attacking shape stays on the board.", 800, 359, 21, Ivory, Sans, .5f);
                         c.Line(new Point(800, 395), new Point(800, 557), 1.2f, Edge);
                         c.Text("The piece survives", 625, 414, 21, Ivory, Bold, .5f);
-                        c.Text(Game.FinalRound ? "No turn to skip" : "Skip your next turn", 625, 451, 19, Gold, Sans, .5f);
+                        c.Text("Skip your next turn", 625, 451, 19, Gold, Sans, .5f);
                         c.Text("The piece is removed", 975, 414, 21, Ivory, Bold, .5f);
                         bool pierce = Game.CanPierce && Game.TacticError(pendingAnchor, marked.Value, false, true) == null;
                         c.Text(pierce ? "Skip your next two turns" : "Requires two future turns", 975, 451, 19, pierce ? Gold : Muted, Sans, .5f);

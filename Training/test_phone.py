@@ -82,6 +82,8 @@ class PhoneTests(unittest.TestCase):
                     duel = self.call("next", revision=revision)
                     self.assertEqual(duel["state"]["turn"], state["turn"] + 1 + len(duel["state"]["skipped"]))
                     self.assertEqual(duel["state"]["lastMove"]["seat"], state["seat"])
+                    if state["finalRound"]:
+                        self.assertEqual(duel["state"]["lastMove"]["kind"], 0)
                     if not plague:
                         self.assertEqual(duel["state"]["black"], 0)
                     self.assertNotEqual(duel["revision"], revision)
@@ -95,6 +97,18 @@ class PhoneTests(unittest.TestCase):
                 self.assertEqual(state["winner"] == "plague", plague and state["plagueScore"] >= state["combined"])
                 self.call("next", expected=409, revision=revision)
                 self.assertEqual(self.call("status"), duel)
+
+    def test_final_round_rejects_all_tactics(self):
+        duel = self.call("start", width=8, height=8, plague=True)
+        params = dict(slot=0, transform=0, x=0, y=0)
+        while not duel["state"]["finalRound"]:
+            duel = self.call("move", revision=duel["revision"], kind=3, **params)
+        self.assertFalse(duel["state"]["finished"])
+        for kind in range(1, 6):
+            denied = self.call("move", expected=409, revision=duel["revision"], kind=kind,
+                               targetX=1, targetY=1, **params)
+            self.assertIn("Final round", denied["error"])
+            self.assertEqual(self.call("status"), duel)
 
     def test_move_sync_and_refresh(self):
         duel = self.call("start", width=8, height=8, plague=True)

@@ -24,7 +24,7 @@ static class WorkerTests
         byte* board = (byte*)(moves + k * Encoder.ActionShorts);
         var rng = new Random(4080);
         int broken = 0, smallerDraws = 0, kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
-        int blackTactics = 0, openingTactics = 0, skips = 0, lateTactics = 0, bonus = 0;
+        int blackTactics = 0, openingTactics = 0, skips = 0, finalBuilds = 0, penultimateTactics = 0, bonus = 0;
         for (int seed = 0; seed < 96; seed++)
         {
             var (w, h, plague) = (seed % 4) switch
@@ -76,6 +76,11 @@ static class WorkerTests
                     if (j >= node.Count) continue;
                     var move = node.Choices[j];
                     var cells = move.Cells(game);
+                    if (game.FinalRound)
+                    {
+                        Check(move.Kind == 0, "search must only propose builds in the final round");
+                        finalBuilds++;
+                    }
                     Check(move.Kind is >= 0 and <= 4 && action[6 + (move.Kind == 4 ? 1 : move.Kind)] == 1 &&
                         action[23] == (move.Kind == 4 ? 1 : 0), "action type and piercing choice");
                     Check(action[10] == game.Bag[move.Slot].Cells.Length && action[11] == cells.Length, "action cost or footprint");
@@ -88,7 +93,7 @@ static class WorkerTests
                         int id = game.PieceId[move.TargetX, move.TargetY];
                         var target = game.PieceCells(id);
                         int paid = branch.LastSkipped.Count(p => p == seat) + branch.SkipCount(seat);
-                        Check(paid == (move.Kind == 4 ? 2 : game.FinalRound ? 0 : 1), "tactic pays scheduled turns");
+                        Check(paid == (move.Kind == 4 ? 2 : 1), "tactic pays scheduled turns");
                         if (move.Kind == 4)
                             Check(game.CanPierce && game.Fortified(id) && !branch.Fortified(id) &&
                                 branch.PieceId[move.TargetX, move.TargetY] != id, "piercing kills a shielded target");
@@ -108,7 +113,7 @@ static class WorkerTests
                                 branch.LastGrowth == Plague.Growth.Seed, "the search reseeds a wiped-out Plague");
                         }
                         if (id < 0) blackTactics |= 1 << move.Kind;
-                        if (game.FinalRound) lateTactics |= 1 << move.Kind;
+                        if (game.Round == game.Setup.Deal - 1) penultimateTactics |= 1 << move.Kind;
                         Check(action[30] == target.Count && action[29] == (id < 0 ? 1 : 0) &&
                               action[22] == (game.Fortified(id) ? 1 : 0), "target metadata");
                         for (int j2 = 0; j2 < target.Count; j2++)
@@ -140,7 +145,8 @@ static class WorkerTests
             else if (sign != 0) wins++;
         }
         Check(openingTactics == 6, "missing opening Plague attacks or shields");
-        Check(blackTactics == 22 && lateTactics == 6 && broken > 0 && skips > 0 && bonus > 0, "missing black tactics, late tactics, skips, or territory");
+        Check(finalBuilds > 0 && penultimateTactics == 6, "missing build-only final turns or preceding tactics");
+        Check(blackTactics == 22 && broken > 0 && skips > 0 && bonus > 0, "missing black tactics, skips, or territory");
         Check(smallerDraws > 0, "missing siege response in observations");
         Check(kinds == 31 && losses > 0 && wins > 0 && rescues > 0, "missing outcome, tactic or fallback coverage");
 

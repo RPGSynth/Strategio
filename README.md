@@ -20,7 +20,7 @@ Each player has a separate tray with the **same starting shapes**. The first pla
 
 Each action spends the selected shape. A siege or fortification also costs your next turn. Pick from your tray, rotate or flip, then click to build. The white outline marks a legal fit. Crosses mark a blocked move.
 
-The deal limits the total number of tiles to the board area. If no shape from your remaining tray fits anywhere, even after rotation and reflection, you can build one square with a shape. This keeps every seat in play even at 4 × 4 with 16 players in classic mode. In the final round you can still build, siege or fortify. There is no later turn to skip. The game ends as soon as the last scheduled turn is resolved.
+The deal limits the total number of tiles to the board area. If no shape from your remaining tray fits anywhere, even after rotation and reflection, you can build one square with a shape. This keeps every seat in play even at 4 × 4 with 16 players in classic mode. **Each player must build on their final scheduled turn unless they already owe a skip.** This also applies to a one-round match. The game ends as soon as the last scheduled turn is resolved.
 
 ![Strategio match with the scores, playing grid and piece tray](Docs/Match.png)
 
@@ -53,7 +53,7 @@ For both siege and fortification, the selected shape must fit on empty squares a
 - **Siege** removes an unshielded rival or black shape of equal or smaller size. Your attacking shape stays on the board. Skip your next turn. After losing a piece, a player is protected until the round ends and they have taken another playable turn. The Plague gets no such immunity.
 - **Fortify** sacrifices the selected shape beside one of your pieces or a black piece. The sacrificed shape disappears. Skip your next turn. Only the chosen piece gains a shield. It lasts until removed, and shields cannot stack.
 - **Attack a shield** with an equal or larger shape. Keep your attacking piece in either case. **Break** removes just the shield and costs one future turn. The target survives and its owner gains no immunity. **Remove piece** (called **Pierce shield** on the phone) removes both shield and target and costs two future turns. You must have both turns left to choose it.
-- In the final round, ordinary attacks, shield breaks and fortifications are still legal. There is no future turn to skip.
+- A siege, shield break or fortification in the penultimate round costs your final turn. A piercing attack needs two later rounds. In the final round you can only build, even against the Plague. Existing skips resolve automatically.
 - **Scout** spends a shape to see the territory map and scores. Other players can look away while the scout reviews the map. End scouting to hide it and hand over the board. During normal play the roster shows tile counts.
 - **Pass** discards your selected shape. Pass and Scout are unavailable in the final round.
 - **Request undo** asks for approval on the shared device. It restores the position just before the last action, including its opening Plague draw, and reverses any automatic skips and later growth. The replacement move is final, even if you pick a different action. Scouting and finished results are final. Approval uses the honour system.

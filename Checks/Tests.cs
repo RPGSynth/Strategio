@@ -73,6 +73,23 @@ static partial class Tests
     static Cell Beside(Match m, Cell target) => Contact(m, target) ??
         throw new Exception($"No contact placement at {target.x}, {target.y} on turn {m.Turn}");
 
+    // Exercise both the preview and commit paths with an otherwise valid
+    // adjacent placement. A rejected tactic must leave the build available.
+    static void CheckFinalTarget(Match m, Cell target)
+    {
+        int turn = m.Turn, tray = m.Bag.Count, id = m.PieceId[target.x, target.y];
+        var anchor = Beside(m, target);
+        bool shield = m.Fortified(id);
+        Check(m.FinalRound && m.CanAct && !m.CanUseTactics && !m.CanPierce && !m.CanScout && !m.CanPass &&
+            m.Footprint.Cells.Length >= m.SizeOf(id) && m.CanPlace(anchor), "Final turn requires a legal build");
+        Check(m.TargetError(target, false) != null && m.TargetError(target, true) != null &&
+            m.TacticError(anchor, target, false) != null && m.TacticError(anchor, target, true) != null &&
+            !m.Siege(target, anchor) && !m.Siege(target, anchor, pierce: true) && !m.Fortify(target, anchor) &&
+            !m.Pass() && !m.Scout(), "No final siege, shield break, pierce, fortification, pass or scout");
+        Check(m.Turn == turn && m.Bag.Count == tray && m.PieceId[target.x, target.y] == id &&
+            m.Fortified(id) == shield && m.CanPlace(anchor), "Rejected final tactics preserve target, hand and turn");
+    }
+
     static void Combat()
     {
         var a = new Cell(7, 7);
@@ -184,17 +201,13 @@ static partial class Tests
         m = new Match(new Rules { Players = 2, Rounds = 2, PlagueEnabled = false }, 9);
         Pick(m, 1); Check(m.Place(a), "Build first wall");
         Pick(m, 1); Check(m.Place(b), "Opponent shares an edge");
-        Check(m.FinalRound && !m.CanScout && !m.CanPass && !m.Scout() && !m.Pass(), "Last round disallows scout and pass");
-        var attack = m.Fork();
-        Check(attack.Siege(a, Beside(attack, a)) && attack.Turn == 3, "Final round permits attacking");
-        Check(m.Fortify(b, Beside(m, b)) && m.Fortified(2) && m.Turn == 3, "Final round permits fortifying");
-        var last = Beside(m, b);
-        Check(!m.CanPierce && !m.Siege(b, last, pierce: true) && m.Fortified(2) && m.Turn == 3,
-            "Piercing requires two future turns even with an affordable shape");
-        Check(m.Siege(b, last) && !m.Fortified(2) && m.Board[b.x, b.y] == 1 && m.Finished,
-            "An ordinary shield break remains legal through the final slot");
-        Check(attack.Siege(b, Beside(attack, b)) && attack.Finished && attack.Reveal && attack.Turn == 4,
-            "The very last turn permits a siege without extending the match");
+        CheckFinalTarget(m, a);
+        CheckFinalTarget(m, b);
+        Check(Build(m), "First player in the final round builds");
+        CheckFinalTarget(m, b);
+        CheckFinalTarget(m, a);
+        Check(Build(m) && m.Finished && m.Reveal && m.Turn == 4 && m.Filled == 12,
+            "The very last turn also requires construction");
         Check(!m.CanUndo && !m.Undo(m.Approver), "No post-game rewinds");
 
         foreach (int rounds in new[] { 3, 4 })
@@ -205,11 +218,29 @@ static partial class Tests
             Check(m.Fortify(b, Beside(m, b)), "Guard a piece in round two");
             var anchor = Beside(m, b);
             bool enough = rounds == 4;
+            if (!enough)
+            {
+                var guarded = m.Fork();
+                Check(Build(guarded) && guarded.Seat == 0 && guarded.SkipsNext(1), "Enter the final round with a defended rival");
+                CheckFinalTarget(guarded, b);
+                Check(Build(guarded) && guarded.Finished && guarded.Fortified(2) &&
+                    guarded.LastSkipped.SequenceEqual(new[] { 1 }), "Final shield survives and its owner's skip is paid");
+            }
             Check(m.CanPierce == enough && (m.TacticError(anchor, b, false, pierce: true) == null) == enough &&
                 m.Siege(b, anchor, pierce: true) == enough, "Piercing requires at least two future slots");
             if (!enough)
+            {
                 Check(m.Fortified(2) && m.Siege(b, anchor) && !m.Protected(1),
                     "With one future slot the player can still break the shield");
+                Check(m.Finished && m.LastActionTurn == 4 && m.LastSkipped.SequenceEqual(new[] { 0, 1 }),
+                    "Both players can owe their last slots without receiving a free build");
+            }
+            else
+            {
+                Check(m.FinalRound && m.Seat == 1 && m.SkipCount(0) == 1 && Build(m) && m.Finished &&
+                    m.LastSkipped.SequenceEqual(new[] { 0 }) && m.SkipCount(0) == 0,
+                    "The second cost of a pierce still consumes the final slot");
+            }
         }
     }
 
@@ -247,9 +278,16 @@ static partial class Tests
                 }
                 Check(m.Filled > 0 && m.Map.Scores.Sum() > 0, "Forced scoreless draw defeated");
             }
+        var shortGame = new Match(new Rules { Width = 8, Height = 8, Players = 2, Rounds = 1, PlagueEnabled = false }, 12);
+        Check(shortGame.Place(new Cell(2, 2)), "Open a one-round classic duel");
+        var victim = shortGame.PieceCells(1)[0];
+        CheckFinalTarget(shortGame, victim);
+        Check(shortGame.Place(Beside(shortGame, victim)) && shortGame.Finished && shortGame.TileCount(0) == 3 &&
+            shortGame.TileCount(1) == 3, "The second player cannot erase the opener on their only turn");
         var small = new Match(new Rules { Width = 4, Height = 4, PlagueEnabled = false, Players = 16 }, 225);
         for (int i = 0; i < 16; i++)
-            Check(small.Seat == i && small.Hand.Cells.Length == 1 && Build(small), "Crowded board guarantees every seat a placement");
+            Check(small.Seat == i && small.Hand.Cells.Length == 1 && !small.CanUseTactics && Build(small),
+                "Crowded one-round games guarantee every seat a placement");
         Check(small.Finished && small.Filled == 16, "Sixteen players finish seed 225");
         // Forced fragmentation: a small number of unconnected gaps can remain
         // after bigger plays. Only a genuinely blocked tray can use the fallback.
@@ -304,6 +342,7 @@ static partial class Tests
                     {
                         int turn = m.Turn, actor = m.Seat;
                         Check(moves[actor] == turn / count, "Rotating starter");
+                        Check(m.CanUseTactics == !m.FinalRound, "Every seat has the same final-round restriction");
                         Check(m.Bag.Count == m.Setup.Deal - moves[actor] && m.Filled < m.Board.Length, "Nobody skipped");
                         Check(!m.Place(new Cell(-1, 0)) && !m.Siege(new Cell(-1, 0), Cell.zero), "Out of bounds");
                         int empty = m.Filled;
@@ -415,6 +454,25 @@ static partial class Tests
         Check(app.Game.Finished && app.Game.PlayersWin && app.Game.Map.Plagued == 0, "UI fills crowded classic board");
         Tap(1020, 783);
         Check(app.Game.Turn == 0 && app.Game.OpeningSeat == (first + 1) % 16, "Rematch changes opener");
+        foreach (string shortcut in new[] { "G", "X", "RightClick" })
+        {
+            app = new Table(canvas) { Seed = 312 };
+            app.Options.Players = 2;
+            app.Options.Rounds = 2;
+            app.Options.PlagueEnabled = false;
+            Frame("Enter");
+            m = app.Game;
+            Pick(m, 1); Tap(765, 420);
+            Pick(m, 1); Tap(811, 420);
+            bool defend = shortcut == "G";
+            var target = m.PieceCells(defend ? 2 : 1)[0];
+            var pivot = Beside(m, target) + m.Footprint.Pivot;
+            if (shortcut == "RightClick") Frame("", 765, 420, remove: true);
+            else { Frame(shortcut); Tap(defend ? 811 : 765, 420); }
+            Tap((int)(788 + (pivot.x - 7.5) * 45.25), (int)(443 + (pivot.y - 7.5) * 45.25));
+            Check(m.Turn == 3 && m.Filled == 7 && !m.Fortified(2) && m.PieceId[7, 7] == 1,
+                $"Final-round {shortcut} cannot replace construction with a tactic");
+        }
         foreach (bool pierce in new[] { false, true })
         {
             app = new Table(canvas) { Seed = 312 };

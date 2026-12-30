@@ -39,6 +39,8 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<f", row, 4*19)[0], state["skipCount"][1-state["seat"]])
         for i in range(24):
             action = struct.unpack_from("<32h", row, 384+64*i)
+            if state["finalRound"] and action[5]:
+                self.assertEqual(action[6], 1)  # Build only on every playable final slot.
             if action[23]:  # Pierce is a distinct attack on a shielded target.
                 self.assertTrue(action[7] and action[22] and state["canPierce"])
             if action[8]:  # Shields cannot stack.
@@ -59,7 +61,9 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertEqual(state["black"], state["board"].count(-2))
         self.assertGreaterEqual(state["plagueScore"], state["black"])
         self.assertEqual(state["skipsNext"], [n > 0 for n in state["skipCount"]])
-        queued = 2 if move["kind"] == 4 else int(move["kind"] in (1, 2) and not before["finalRound"])
+        if before["finalRound"]:
+            self.assertEqual(move["kind"], 0)
+        queued = 2 if move["kind"] == 4 else int(move["kind"] in (1, 2))
         self.assertEqual(queued, state["skipCount"][move["seat"]] + move["skipped"].count(move["seat"]))
         if not state["finished"]:
             self.assertFalse(state["skipsNext"][state["seat"]])
@@ -187,6 +191,16 @@ class PhoneEngineTests(unittest.TestCase):
                 self.assertEqual(-1 in after["ids"], kind == 1)
                 self.assertNotIn(-1, after["shields"])
                 self.assertEqual(after["skipCount"][0], 2 if kind == 4 else 1)
+                if size == 8:
+                    # The break on round three still costs Azure its round-four turn.
+                    skipped = 0
+                    while not after["finished"]:
+                        self.assertEqual(after["seat"], 1)
+                        before = after
+                        after = self.ai(before, build_only=True)
+                        self.check_turn(before, after)
+                        skipped += after["lastMove"]["skipped"].count(0)
+                    self.assertEqual(skipped, 1)
 
     def test_plague_tactics(self):
         for kind in (1, 2):
@@ -216,9 +230,13 @@ class PhoneEngineTests(unittest.TestCase):
                         after = self.send("move", slot=largest, kind=3)
                 self.assertEqual(after["seat"], 0)
                 self.assertFalse(after["canPierce"])
-                for closed in (3, 5):
-                    self.assertIn("error", self.send("move", slot=0, kind=closed))
-                final = self.send("move", **self.black_target(after, 1))
+                # This contact would otherwise permit a legal attack or reinforcement.
+                contact = self.black_target(after, 1)
+                for closed in range(1, 6):
+                    denied = self.send("move", **dict(contact, kind=closed))
+                    self.assertIn("Final round", denied["error"])
+                    self.assertEqual(after, self.send("state"))
+                final = self.send("move", **dict(contact, kind=0))
                 self.check_turn(after, final)
                 self.assertFalse(final["skipsNext"][0])
             else:

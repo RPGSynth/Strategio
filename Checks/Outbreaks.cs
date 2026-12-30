@@ -216,6 +216,20 @@ static partial class Tests
             !m.Fortified(-2) && m.PieceId.Cast<int>().SequenceEqual(prior),
             "Undo restores the previous pending action and clears all three outbreaks");
 
+        var guards = new Match(new Rules { Width = 20, Height = 20, Players = 2, Rounds = 4 }, 9);
+        foreach (int cost in new[] { 1, 1, 2, 2, 4 })
+        {
+            Pick(guards, cost);
+            Check(guards.Pass(), "Keep a five-tile shape for the final round");
+        }
+        var black = guards.LastBlack[0];
+        Pick(guards, 4);
+        Check(guards.Fortify(black, Beside(guards, black)) && guards.LastSkipped.SequenceEqual(new[] { 1 }) &&
+            guards.FinalRound && guards.Seat == 0, "A penultimate Plague reinforcement skips its owner's final turn");
+        CheckFinalTarget(guards, black);
+        CheckFinalTarget(guards, guards.LastBlack.Last());
+        Check(Build(guards) && guards.Finished && guards.Fortified(-6), "Final builds leave the black shield intact");
+
         // AB BA AB BA. Azure's attack on slot 5 forfeits slot 8, so the
         // final outbreak must happen after Crimson's last placement on 7.
         var late = new Match(new Rules { Width = 20, Height = 20, Players = 2, Rounds = 4 }, 9);

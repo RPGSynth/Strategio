@@ -18,8 +18,8 @@ from arena import Arena, WORKER, row_bytes, sample_board
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-# Start-of-turn Plague growth and the new attack choices change the benchmark.
-EVAL_RULES = 4
+# Benchmark only against games with build-only final turns.
+EVAL_RULES = 5
 
 
 def arguments():

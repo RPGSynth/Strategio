@@ -152,7 +152,9 @@ namespace Strategio
         public bool Scouting { get; private set; }
         public bool Reveal => Finished || Scouting;
         public bool CanAct => !Finished && !Scouting;
-        public bool CanUseTactics => CanAct;
+        // A tactic needs a later turn to pay its cost. Pre-existing skips
+        // still run in the final round before the next player gets control.
+        public bool CanUseTactics => CanAct && !FinalRound;
         public bool CanPierce => CanUseTactics && Setup.Deal - Round >= 2;
         public bool CanScout => CanAct && !FinalRound;
         public bool CanPass => CanAct && !FinalRound;
@@ -409,7 +411,7 @@ namespace Strategio
             {
                 lastTurn[seat] = Turn + 1;
                 if (move.Kind == Action.Siege || move.Kind == Action.BreakShield || move.Kind == Action.Fortify)
-                    pendingSkip[seat] = Math.Min(Setup.Deal - Round, move.Pierced ? 2 : 1);
+                    pendingSkip[seat] = move.Pierced ? 2 : 1;
             }
             history.Add(move);
             BeginTurn(move, ref black);
@@ -464,7 +466,7 @@ namespace Strategio
 
         public string TargetError(Cell target, bool fortify, bool pierce = false)
         {
-            if (!CanUseTactics) return "Tactics unavailable.";
+            if (!CanUseTactics) return CanAct ? "Final round. Place a shape to finish your turn." : "Tactics unavailable.";
             if (!InBounds(target) || PieceId[target.x, target.y] == 0) return "Choose a piece on the board.";
             int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
             if (fortify)

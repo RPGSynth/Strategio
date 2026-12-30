@@ -46,6 +46,7 @@ sealed class Duel
                 if (watch) return Error("Both seats are controlled by the AI.");
                 if (game.Seat != Human) return Error("Wait for Crimson to play.");
                 if (request.kind is not (>= 0 and <= 5)) return Error("Unknown action.");
+                if (game.FinalRound && request.kind != 0) return Error("Final round. Place a shape.");
                 if (request.slot is not int slot || (uint)slot >= game.Bag.Count) return Error("Select a shape in your tray.");
                 if (request.transform is < 0 or > 7) return Error("Invalid orientation.");
                 if (request.kind is 0 or 1 or 2 or 4 && (request.x == null || request.y == null)) return Error("Select a square.");
@@ -149,7 +150,7 @@ sealed class Duel
             clearedPlague = target == Plague.Black && move.Kind != 2 && !absorbed && game.SizeOf(id) == game.Map.Plagued;
         }
         if (move.Kind == 5 ? !next.Scout() : !move.Apply(next))
-            return Error(move.Kind is 3 or 5 ? "Passing and scouting close in the final round." : "Choose a legal placement.");
+            return Error("Choose a legal placement.");
         int[] cells = move.Kind is 0 or 1 or 4 ? move.Cells(game).Select(Index).ToArray() : Array.Empty<int>();
         bool reseeded = clearedPlague && next.LastBlack.Count > 0;
         lastMove = new { seat = game.Seat, kind = move.Kind, cells, target, absorbed, reseeded, skipped = next.LastSkipped };
