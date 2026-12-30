@@ -23,8 +23,8 @@ static class WorkerTests
         short* moves = (short*)(globals + Encoder.Globals);
         byte* board = (byte*)(moves + k * Encoder.ActionShorts);
         var rng = new Random(4080);
-        int smallerDraws = 0, kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
-        int blackTactics = 0, skips = 0, lateTactics = 0, bonus = 0;
+        int broken = 0, smallerDraws = 0, kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
+        int blackTactics = 0, openingTactics = 0, skips = 0, lateTactics = 0, bonus = 0;
         for (int seed = 0; seed < 96; seed++)
         {
             var (w, h, plague) = (seed % 4) switch
@@ -35,6 +35,8 @@ static class WorkerTests
                 _ => seed % 8 == 3 ? (9, 13, true) : (16, 16, true)
             };
             var game = new Match(new Rules { Width = w, Height = h, Players = 2, PlagueEnabled = plague }, seed, seed / 2 % 2);
+            Check(game.Turn == 0 && game.LastGrowth == (plague ? Plague.Growth.Seed : Plague.Growth.None) &&
+                game.Map.Plagued == game.LastBlack.Count && (game.Map.Plagued > 0) == plague, "pre-action Plague state");
             int[] deal = new int[21];
             foreach (var shape in game.Bag) deal[Encoder.TypeOf(shape)]++;
             while (!game.Finished)
@@ -46,7 +48,7 @@ static class WorkerTests
                 float scale = MathF.Sqrt(w * h);
                 Check(globals[0] == (plague ? 1 : 0) && globals[8] == (float)game.Map.PlagueScore / Territory.Unit / scale, "Plague observation");
                 if (game.Map.PlagueScore > game.Map.Plagued * Territory.Unit) bonus++;
-                Check(globals[12] == 0 && globals[19] == (game.SkipsNext(1 - seat) ? 1 : 0), "skip observation");
+                Check(globals[12] == 0 && globals[19] == game.SkipCount(1 - seat), "skip observation");
                 Check(globals[95] == (game.SmallerNextDraw ? 1 : 0), "siege response flag");
                 if (game.SmallerNextDraw) smallerDraws++;
                 Check(globals[6] == (game.SingleFallback ? 1 : 0), "fallback flag");
@@ -74,16 +76,37 @@ static class WorkerTests
                     if (j >= node.Count) continue;
                     var move = node.Choices[j];
                     var cells = move.Cells(game);
-                    Check(move.Kind is >= 0 and <= 3 && action[6 + move.Kind] == 1, "action type");
+                    Check(move.Kind is >= 0 and <= 4 && action[6 + (move.Kind == 4 ? 1 : move.Kind)] == 1 &&
+                        action[23] == (move.Kind == 4 ? 1 : 0), "action type and piercing choice");
                     Check(action[10] == game.Bag[move.Slot].Cells.Length && action[11] == cells.Length, "action cost or footprint");
                     var branch = game.Fork();
                     Check(move.Apply(branch) && !branch.Scouting && branch.Turn == turn + 1 + branch.LastSkipped.Count,
                         "illegal action or Scout");
                     skips += branch.LastSkipped.Count;
-                    if (move.Kind is 1 or 2)
+                    if (move.Kind is 1 or 2 or 4)
                     {
                         int id = game.PieceId[move.TargetX, move.TargetY];
                         var target = game.PieceCells(id);
+                        int paid = branch.LastSkipped.Count(p => p == seat) + branch.SkipCount(seat);
+                        Check(paid == (move.Kind == 4 ? 2 : game.FinalRound ? 0 : 1), "tactic pays scheduled turns");
+                        if (move.Kind == 4)
+                            Check(game.CanPierce && game.Fortified(id) && !branch.Fortified(id) &&
+                                branch.PieceId[move.TargetX, move.TargetY] != id, "piercing kills a shielded target");
+                        if (move.Kind == 1 && game.Fortified(id))
+                        {
+                            Check(!branch.Fortified(id) && branch.PieceId[move.TargetX, move.TargetY] == id, "shield stripped");
+                            broken++;
+                        }
+                        if (move.Kind == 2)
+                            Check(!game.Fortified(id) && branch.Fortified(id) &&
+                                branch.TileCount(seat) == game.TileCount(seat), "sacrificed reinforcement");
+                        if (turn == 0)
+                        {
+                            Check(id == -1, "opening tactic must target the seed");
+                            openingTactics |= 1 << move.Kind;
+                            if (move.Kind == 1) Check(branch.Map.Plagued > 0 && branch.SizeOf(-2) > 0 &&
+                                branch.LastGrowth == Plague.Growth.Seed, "the search reseeds a wiped-out Plague");
+                        }
                         if (id < 0) blackTactics |= 1 << move.Kind;
                         if (game.FinalRound) lateTactics |= 1 << move.Kind;
                         Check(action[30] == target.Count && action[29] == (id < 0 ? 1 : 0) &&
@@ -95,7 +118,7 @@ static class WorkerTests
                     {
                         var p = cells[t];
                         Check(action[t] == 1 + p.x + side * p.y, "padded action coordinate");
-                        Check(branch.PieceId[p.x, p.y] == turn + 1, "transformed shape");
+                        Check((branch.PieceId[p.x, p.y] == turn + 1) == (move.Kind != 2), "placed or sacrificed shape");
                     }
                     if (move.Kind == 0) build = j;
                     kinds |= 1 << move.Kind;
@@ -116,9 +139,10 @@ static class WorkerTests
             if (lost) losses++;
             else if (sign != 0) wins++;
         }
-        Check(blackTactics == 6 && lateTactics == 6 && skips > 0 && bonus > 0, "missing black tactics, late tactics, skips, or territory");
+        Check(openingTactics == 6, "missing opening Plague attacks or shields");
+        Check(blackTactics == 22 && lateTactics == 6 && broken > 0 && skips > 0 && bonus > 0, "missing black tactics, late tactics, skips, or territory");
         Check(smallerDraws > 0, "missing siege response in observations");
-        Check(kinds == 15 && losses > 0 && wins > 0 && rescues > 0, "missing outcome, tactic or fallback coverage");
+        Check(kinds == 31 && losses > 0 && wins > 0 && rescues > 0, "missing outcome, tactic or fallback coverage");
 
         // Drive the same observation / reply cycle as the mapped worker using
         // uniform policy weights and neutral value estimates in place of CUDA.

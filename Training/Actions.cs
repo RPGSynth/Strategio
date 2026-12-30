@@ -5,14 +5,14 @@ using Strategio;
 namespace SelfPlay;
 
 // Transform order matches the game's controls: optional flip, then 0..3 right turns.
-// Kind: 0 place, 1 siege, 2 fortify, 3 pass. Scouting is deliberately unavailable.
+// Kind: 0 place, 1 siege, 2 fortify, 3 pass, 4 pierce. Scouting is deliberately unavailable.
 public readonly record struct Choice(int Slot, int Transform, int X, int Y, int Kind, int TargetX = -1, int TargetY = -1)
 {
     public int Cost(Match m) => m.Bag[Slot].Cells.Length;
 
     public bool Apply(Match m)
     {
-        if (!m.CanAct || (uint)Slot >= m.Bag.Count || (uint)Transform >= 8 || (uint)Kind > 3) return false;
+        if (!m.CanAct || (uint)Slot >= m.Bag.Count || (uint)Transform >= 8 || (uint)Kind > 4) return false;
         m.Select(Slot);
         if (Kind == 3) return m.Pass();
         if (Transform >= 4) m.Flip();
@@ -23,6 +23,7 @@ public readonly record struct Choice(int Slot, int Transform, int X, int Y, int 
         {
             1 => m.Siege(target, anchor),
             2 => m.Fortify(target, anchor),
+            4 => m.Siege(target, anchor, pierce: true),
             _ => m.Place(anchor)
         };
     }
@@ -173,18 +174,19 @@ public static class Actions
     }
 
     // Derive legal tactics from the sampled placements. Keep separate reservoirs
-    // for rival attacks, own shields, black attacks and black shields so a large
+    // for attacks, shields and piercing attacks by target type so a large
     // outbreak can't crowd out all other action types.
     static int Tactics(Match m, Random rng, Choice[] buffer, int builds)
     {
+        const int groups = 6;
         int quota = Math.Max(1, buffer.Length / 12);
-        Span<Choice> samples = stackalloc Choice[4 * quota];
-        Span<int> totals = stackalloc int[4];
+        Span<Choice> samples = stackalloc Choice[groups * quota];
+        Span<int> totals = stackalloc int[groups];
         totals.Clear();
         Span<Cell> cells = stackalloc Cell[5];
         Span<int> seen = stackalloc int[20];
         int seat = m.Seat;
-        for (int i = 0; i < builds && m.Turn > 0; i++)
+        for (int i = 0; i < builds && (m.Turn > 0 || m.Map.Plagued > 0); i++)
         {
             var move = buffer[i];
             int n = move.CopyCells(m, cells), used = 0;
@@ -196,11 +198,16 @@ public static class Actions
                     int id = m.PieceId[q.x, q.y];
                     if (id == 0 || seen[..used].Contains(id)) continue;
                     seen[used++] = id;
+                    bool shield = m.Fortified(id);
                     int owner = m.Board[q.x, q.y];
                     bool black = owner == Plague.Black;
                     if (owner != seat && !m.Protected(owner) && m.SizeOf(id) <= n)
+                    {
                         Sample(samples, totals, quota, black ? 2 : 0, move with { Kind = 1, TargetX = q.x, TargetY = q.y }, rng);
-                    if ((owner == seat || black) && !m.Fortified(id))
+                        if (shield && m.CanPierce)
+                            Sample(samples, totals, quota, black ? 5 : 4, move with { Kind = 4, TargetX = q.x, TargetY = q.y }, rng);
+                    }
+                    if (!shield && (owner == seat || black))
                         Sample(samples, totals, quota, black ? 3 : 1, move with { Kind = 2, TargetX = q.x, TargetY = q.y }, rng);
                 }
         }
@@ -208,16 +215,16 @@ public static class Actions
         // select among the tactic types in random order.
         int max = buffer.Length - 1;
         int nSamples = 0;
-        for (int i = 0; i < 4; i++) nSamples += Math.Min(quota, totals[i]);
+        for (int i = 0; i < groups; i++) nSamples += Math.Min(quota, totals[i]);
         bool pass = m.CanPass && max > 0 && (nSamples < max || rng.Next(5) == 0);
         if (pass) max--;
         int count = Math.Min(builds, buffer.Length - (pass ? 1 : 0) - Math.Min(nSamples, max));
         if (pass) buffer[count++] = new Choice(rng.Next(m.Bag.Count), 0, 0, 0, 3);
-        int start = rng.Next(4);
+        int start = rng.Next(groups);
         for (int i = 0; i < quota && count < buffer.Length; i++)
-            for (int j = 0; j < 4 && count < buffer.Length; j++)
+            for (int j = 0; j < groups && count < buffer.Length; j++)
             {
-                int group = (start + j) % 4;
+                int group = (start + j) % groups;
                 if (totals[group] > i) buffer[count++] = samples[group * quota + i];
             }
         return count;

@@ -15,11 +15,11 @@ import numpy as np
 import torch
 
 from arena import Arena, WORKER, row_bytes, sample_board
-from network import Network, Inference
+from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-# Ratings from before the Plague rebalance are not comparable.
-EVAL_RULES = 3
+# Start-of-turn Plague growth and the new attack choices change the benchmark.
+EVAL_RULES = 4
 
 
 def arguments():
@@ -174,7 +174,7 @@ def resume_champion(a, inference, metrics):
     if not path.is_file() or a.actors < 2:
         return
     incumbent = torch.load(path, map_location="cpu", weights_only=True)
-    if incumbent["version"] != 2:
+    if incumbent["version"] != CHECKPOINT_VERSION:
         raise ValueError("Incompatible champion checkpoint")
     step = incumbent["counts"]["step"]
     scores = incumbent["metrics"]
@@ -216,8 +216,8 @@ def train(a):
     metrics = {}
     if a.resume or a.evaluate:
         saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
-        if saved["version"] != 2:
-            raise ValueError("This checkpoint predates placement-based tactics. Use a new --run directory.")
+        if saved["version"] != CHECKPOINT_VERSION:
+            raise ValueError("This checkpoint is incompatible with the current tactics. Use a new --run directory.")
         model.load_state_dict(saved["model"])
         if not a.evaluate:
             opt.load_state_dict(saved["optimizer"])
@@ -267,7 +267,7 @@ def train(a):
     def save():
         nonlocal last_save
         tmp = checkpoint.with_suffix(".tmp")
-        torch.save(dict(version=2, model=model.state_dict(), optimizer=opt.state_dict(),
+        torch.save(dict(version=CHECKPOINT_VERSION, model=model.state_dict(), optimizer=opt.state_dict(),
                         counts=counts, metrics=metrics, elapsed=prior_time+time.perf_counter()-start,
                         config=params), tmp)
         replace(tmp, checkpoint)

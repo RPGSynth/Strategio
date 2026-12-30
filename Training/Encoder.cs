@@ -69,7 +69,7 @@ static class Encoder
             int baseIndex = 10 + i * 7;
             g[baseIndex] = (float)map.Scores[seat] / Territory.Unit / unit;
             g[baseIndex + 1] = game.TileCount(seat) / unit;
-            g[baseIndex + 2] = game.SkipsNext(seat) ? 1 : 0;
+            g[baseIndex + 2] = game.SkipCount(seat);
             g[baseIndex + 3] = game.Protected(seat) ? 1 : 0;
             var tray = game.Tray(seat);
             g[baseIndex + 4] = tray.Count / (float)game.Setup.Deal;
@@ -93,7 +93,7 @@ static class Encoder
         g[31] = (w * h - game.Filled - map.Plagued) / (float)(w * h);
         for (int i = 0; i < deal.Length; i++) g[74 + i] = deal[i];
 
-        // Last reserved global. A recent siege affects the next response.
+        // Last reserved global. A recent siege affects the next turn's opening draw.
         g[95] = game.SmallerNextDraw ? 1 : 0;
         short* actions = (short*)(g + Globals);
         byte* board = (byte*)(actions + k * ActionShorts);
@@ -126,13 +126,16 @@ static class Encoder
             var move = node.Choices[i];
             int count = move.CopyCells(game, cells);
             a[5] = 1;
-            a[6 + move.Kind] = 1;
+            // Both types are attacks. The extra flag distinguishes a two-skip
+            // kill from a normal attack that only removes the shield.
+            a[6 + (move.Kind == 4 ? 1 : move.Kind)] = 1;
+            if (move.Kind == 4) a[23] = 1;
             a[10] = (short)move.Cost(game);
             a[11] = (short)count;
             a[12] = (short)move.X;
             a[13] = (short)move.Y;
             a[14] = (short)TypeOf(game.Bag[move.Slot]);
-            if (move.Kind is 1 or 2)
+            if (move.Kind is 1 or 2 or 4)
             {
                 int targetId = game.PieceId[move.TargetX, move.TargetY];
                 var target = game.PieceCells(targetId);
@@ -165,7 +168,6 @@ static class Encoder
                     if (game.Board[q.x, q.y] == me) a[20]++;
                     if (game.Board[q.x, q.y] == other) a[21]++;
                 }
-                if (game.Map.Owner[p.x, p.y] == me) a[23]++;
             }
         }
     }

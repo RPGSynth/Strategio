@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import torch
 
-from network import Network
+from network import CHECKPOINT_VERSION, Network
 from phone import Table
 
 
@@ -18,7 +18,7 @@ class PhoneTests(unittest.TestCase):
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(step)
             model = Network(20, 24)
-            torch.save(dict(version=2, counts=dict(step=step, games=step * 10),
+            torch.save(dict(version=CHECKPOINT_VERSION, counts=dict(step=step, games=step * 10),
                             metrics=dict(eval_win=.5, eval_games=32), model=model.state_dict()),
                        self.run / "best.pt")
 
@@ -63,6 +63,9 @@ class PhoneTests(unittest.TestCase):
                 duel = self.call("start", width=8, height=8, plague=plague, watch=True, revision=revision)
                 self.assertEqual(duel["state"]["turn"], 0)
                 self.assertEqual(duel["state"]["scores"], [0, 0])
+                self.assertEqual(duel["state"]["lastGrowth"], "Seed" if plague else "None")
+                self.assertEqual(duel["state"]["black"] > 0, plague)
+                self.assertEqual(duel["state"]["black"], len(duel["state"]["lastBlack"]))
                 self.call("move", expected=409, revision=duel["revision"], slot=0, kind=0, transform=0, x=0, y=0)
                 self.assertEqual(self.call("status"), duel)
                 seats = set()
@@ -79,11 +82,15 @@ class PhoneTests(unittest.TestCase):
                     duel = self.call("next", revision=revision)
                     self.assertEqual(duel["state"]["turn"], state["turn"] + 1 + len(duel["state"]["skipped"]))
                     self.assertEqual(duel["state"]["lastMove"]["seat"], state["seat"])
+                    if not plague:
+                        self.assertEqual(duel["state"]["black"], 0)
                     self.assertNotEqual(duel["revision"], revision)
                     self.call("next", expected=409, revision=revision)
                     self.assertEqual(self.call("status"), duel)
                 self.assertEqual(seats, {0, 1})
-                self.assertEqual(state["black"] > 0, plague)
+                if not state["skipped"]:
+                    self.assertEqual(state["lastBlack"], [])
+                    self.assertEqual(state["lastGrowth"], "None")
                 self.assertGreaterEqual(state["plagueScore"], state["black"])
                 self.assertEqual(state["winner"] == "plague", plague and state["plagueScore"] >= state["combined"])
                 self.call("next", expected=409, revision=revision)
@@ -91,15 +98,21 @@ class PhoneTests(unittest.TestCase):
 
     def test_move_sync_and_refresh(self):
         duel = self.call("start", width=8, height=8, plague=True)
-        self.assertEqual(duel["state"]["seat"], 0)
-        move = dict(slot=0, kind=0, transform=0, x=0, y=0, revision=duel["revision"])
+        state = duel["state"]
+        self.assertEqual(state["seat"], 0)
+        self.assertGreater(state["black"], 0)
+        # The opening outbreak can block a corner before the first move.
+        x, y = next((x, y) for x in range(8) for y in range(8)
+                    if all(x+a < 8 and y+b < 8 and state["board"][(y+b)*8+x+a] == -1
+                           for a, b in state["tray"][0]))
+        move = dict(slot=0, kind=0, transform=0, x=x, y=y, revision=duel["revision"])
         moved = self.call("move", **move)
         self.assertTrue(moved["state"]["replies"])
-        self.assertGreater(moved["state"]["black"], 0)
         self.assertNotEqual(moved["revision"], duel["revision"])
-        for params in ({}, {"targetX": 1}, {"targetX": 20, "targetY": 0}, {"targetX": 12, "targetY": 10}):
-            self.call("move", expected=409, slot=0, kind=1, transform=0, x=0, y=0,
-                      revision=moved["revision"], **params)
+        for kind in (1, 2, 4):
+            for params in ({}, {"targetX": 1}, {"targetX": 20, "targetY": 0}, {"targetX": 12, "targetY": 10}):
+                self.call("move", expected=409, slot=0, kind=kind, transform=0, x=0, y=0,
+                          revision=moved["revision"], **params)
         self.call("move", expected=409, **move)
         self.assertEqual(self.call("status"), moved)
         self.publish(50)

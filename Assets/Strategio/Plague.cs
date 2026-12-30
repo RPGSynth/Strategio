@@ -4,14 +4,13 @@ using System.Linq;
 
 namespace Strategio
 {
-    // One neutral response per committed action. The deck is a snapshot, so
+    // One neutral draw before each scheduled turn. The deck is a snapshot, so
     // choosing a tactic or spending the last copy cannot starve the Plague.
     public sealed class Plague
     {
         public const int Black = -2;
-        public const int JumpPercent = 5;
         public const int MaxSize = 3;
-        public enum Growth { None, Seed, Spread, Jump, Contained }
+        public enum Growth { None, Seed, Spread, Contained }
         readonly Shape[] pool;
         readonly int seed;
         readonly double extraDraws, siegeDraws;
@@ -51,7 +50,7 @@ namespace Strategio
             extraDraws += .22 * Math.Sqrt(span) * seats * duration * (1 - .7 * crowding);
 
             // Clearing a rival group takes enemy tiles and costs a future turn.
-            // Bias just that response and the following one toward small pieces.
+            // Bias the next two turn openings toward small pieces.
             siegeDraws = 6 * span * span * seats;
             MeanSize = MeanMinimum(extraDraws);
             SiegeMeanSize = siegeDraws > 0 ? MeanMinimum(extraDraws + siegeDraws) : MeanSize;
@@ -101,7 +100,7 @@ namespace Strategio
 
         // Try the selected shape at randomized open squares, allowing every
         // orientation and every possible point of contact with the frontier.
-        Cell[] Find(int[,] board, Shape piece, Growth mode, Random rng)
+        Cell[] Find(int[,] board, Shape piece, Random rng)
         {
             int w = board.GetLength(0), h = board.GetLength(1);
             bool Fits(Shape shape, Cell anchor)
@@ -111,7 +110,7 @@ namespace Strategio
                 foreach (var offset in shape.Cells)
                 {
                     var q = anchor + offset;
-                    if (board[q.x, q.y] != -1 || (mode == Growth.Jump && Touches(board, q))) return false;
+                    if (board[q.x, q.y] != -1) return false;
                 }
                 return true;
             }
@@ -135,24 +134,18 @@ namespace Strategio
 
         public Cell[] Draw(int[,] board, int turn, int blackCount, int capacity, out Growth mode, bool afterSiege = false)
         {
+            // Only the opening and a complete wipeout permit a fresh landing.
+            // A surviving, enclosed Plague waits for an edge to reopen.
             var rng = new Random(unchecked(seed ^ (turn * 0x3569C193) ^ 0x5F1B7123));
-            mode = blackCount == 0 ? Growth.Seed : rng.Next(100) < JumpPercent ? Growth.Jump : Growth.Spread;
+            mode = blackCount == 0 ? Growth.Seed : Growth.Spread;
             candidates.Clear();
             for (int y = 0; y < board.GetLength(1); y++)
                 for (int x = 0; x < board.GetLength(0); x++)
                 {
                     if (board[x, y] != -1) continue;
                     var p = new Cell(x, y);
-                    if (mode == Growth.Seed || Touches(board, p) == (mode == Growth.Spread)) candidates.Add(p);
+                    if (mode == Growth.Seed || Touches(board, p)) candidates.Add(p);
                 }
-            // No remote landing zone left. A jump can still spread locally.
-            if (mode == Growth.Jump && candidates.Count == 0)
-            {
-                mode = Growth.Spread;
-                for (int y = 0; y < board.GetLength(1); y++)
-                    for (int x = 0; x < board.GetLength(0); x++)
-                        if (board[x, y] == -1) candidates.Add(new Cell(x, y));
-            }
             for (int i = candidates.Count - 1; i > 0; i--)
             {
                 int j = rng.Next(i + 1);
@@ -179,7 +172,7 @@ namespace Strategio
                         if (shape.Cells.Length <= capacity && rng.Next(++eligible) == 0) pick = shape;
                     if (pick == null) break;
                 }
-                var growth = Find(board, pick, mode, rng);
+                var growth = Find(board, pick, rng);
                 if (growth.Length > 0) return growth;
                 capacity = pick.Cells.Length - 1;
             }

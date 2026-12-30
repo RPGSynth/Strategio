@@ -77,14 +77,14 @@ namespace Strategio
                         }
                         if (outbreak)
                         {
-                            Row(0, "One draw per turn", "The Plague draws a shape of up to three tiles, even on a skipped turn.",
-                                "It starts at random. New pieces normally touch black along an edge.");
-                            Row(1, "Box it in", "A blocked draw tries smaller shapes. Seal every edge to stop it.",
-                                "Each turn has a " + Plague.JumpPercent + "% chance of starting a distant outbreak.");
+                            Row(0, "The Plague moves first", "Before each turn, even the first and any skips, the Plague tries to",
+                                "place a shape of up to three tiles. Its first landing is random.");
+                            Row(1, "Box it in", "The Plague spreads only along black edges. Clear the last black piece",
+                                "and it can return anywhere on the board before the next turn.");
                             Row(2, "Black walls win territory", "Every black square scores one point, even inside a rival region.",
                                 "Black tiles also vote for territory. Tied leaders split empty squares.");
-                            Row(3, "Attack or reinforce", "Use Siege to remove a black piece or Fortify to give it a shield.",
-                                "Choose the piece, then place your shape against one of its edges.");
+                            Row(3, "Attack or reinforce", "Siege can break a shield or remove a black piece. Fortify protects",
+                                "one piece by sacrificing a shape along its edge.");
                             Row(4, "Survive together, win on points", "Your combined score must beat the Plague. It wins ties.",
                                 "If you survive, the highest score wins. Tied leaders share victory.");
                         }
@@ -103,16 +103,16 @@ namespace Strategio
                         }
                         else
                         {
-                            Row(0, "Siege   /   X or right-click", "Target a rival or black piece. Place a shape at least as large against",
-                                "its edge to remove it. Each player can be hit once per round.");
-                            Row(1, "Fortify   /   G", "Choose one of your pieces or a black piece, then place any shape",
-                                "against its edge. A shield blocks one attack. Shields cannot stack.");
-                            Row(2, "The cost of tactics", "Your new shape stays on the board. Skip your next turn after a siege",
-                                "or fortification. In the final round there is no turn left to skip.");
-                            Row(3, "Scout or pass", "T spends a shape to see the scores and map. P discards a shape.",
-                                "Neither action is available in the final round.");
-                            Row(4, "Undo   /   U", "Request approval to undo the last move, its skips and Plague growth.",
-                                "Scouting and finished matches are locked.");
+                            Row(0, "Siege   /   X or right-click", "Select a rival or black piece. Place an equal or larger shape beside it.",
+                                "Your shape stays. Remove the target and skip your next turn.");
+                            Row(1, "Attacking a shield", "Break the shield for one skip. The target stays. To remove the shield",
+                                "and the piece together, you must have two turns left to skip.");
+                            Row(2, "Fortify   /   G", "Sacrifice a shape beside your own piece or a black piece and skip",
+                                "your next turn. Each piece can hold one shield until it is broken.");
+                            Row(3, "Final round", "You can still siege, break shields or fortify without a turn to skip.",
+                                "Until then, T spends a shape to scout. P discards a shape to pass.");
+                            Row(4, "Undo   /   U", "Request approval to restore the board just before the last move.",
+                                "A replay, a scouting turn and a finished match cannot be undone.");
                         }
                         if (Button(398, 763, 182, 54, "Basics", false, null, tactics || outbreak)) Open(Dialog.Help);
                         if (Button(593, 763, 182, 54, "Tactics", false, null, !tactics)) Open(Dialog.Tactics);
@@ -120,11 +120,32 @@ namespace Strategio
                         if (Button(1012, 763, 190, 54, "Got it", true) || escape || input.Key == "Enter" || input.Key == "F1") Open(returnTo);
                         break;
                     }
+                case Dialog.ShieldAttack:
+                    {
+                        Sheet(768, 500, "Attack a shielded piece");
+                        c.Text("Your attacking shape stays on the board.", 800, 359, 21, Ivory, Sans, .5f);
+                        c.Line(new Point(800, 395), new Point(800, 557), 1.2f, Edge);
+                        c.Text("The piece survives", 625, 414, 21, Ivory, Bold, .5f);
+                        c.Text(Game.FinalRound ? "No turn to skip" : "Skip your next turn", 625, 451, 19, Gold, Sans, .5f);
+                        c.Text("The piece is removed", 975, 414, 21, Ivory, Bold, .5f);
+                        bool pierce = Game.CanPierce && Game.TacticError(pendingAnchor, marked.Value, false, true) == null;
+                        c.Text(pierce ? "Skip your next two turns" : "Requires two future turns", 975, 451, 19, pierce ? Gold : Muted, Sans, .5f);
+                        bool strip = Button(481, 490, 288, 60, "Break shield", true, "shield");
+                        bool kill = Button(831, 490, 288, 60, "Remove piece", false, "sword", pierce);
+                        if (Button(672, 593, 256, 54, "Cancel") || escape) Open(Dialog.None);
+                        else if (strip || kill)
+                        {
+                            Open(Dialog.None);
+                            CommitPlacement(pendingAnchor, kill);
+                        }
+                        break;
+                    }
                 case Dialog.Consent:
                     {
                         Sheet(730, 400, "Approve undo?");
                         c.Text("Pass the device to " + names[Game.Approver] + ".", 800, 423, 23, Gold, Bold, .5f);
-                        c.Text("Restore the turn just taken by " + names[Game.LastActor] + "?", 800, 475, 21, Ivory, Sans, .5f);
+                        c.Text("Restore the turn just taken by " + names[Game.LastActor] + "?", 800, 467, 21, Ivory, Sans, .5f);
+                        c.Text("The replay cannot be undone.", 800, 506, 18, Muted, Sans, .5f);
                         if (Button(524, 544, 260, 59, "Decline") || escape) Open(Dialog.None);
                         if (Button(805, 544, 267, 59, "Approve", true)) Undo(true);
                         break;
@@ -163,8 +184,7 @@ namespace Strategio
                     break;
                 case Dialog.Pass:
                     Sheet(608, 356, "Pass this turn?");
-                    c.Text(Game.Setup.PlagueEnabled ? "Discard your shape. The Plague still gets a turn." :
-                        "Your selected shape will leave the tray.", 800, 449, 21, Muted, Sans, .5f);
+                    c.Text("Your selected shape will leave the tray.", 800, 449, 21, Muted, Sans, .5f);
                     if (Button(547, 523, 239, 57, "Cancel") || escape) Open(Dialog.None);
                     if (Button(805, 523, 245, 57, "Pass turn", true) || input.Key == "Enter")
                     {

@@ -159,16 +159,18 @@
     } else if (tile >= 0) cross(c, tile === 0 ? blue : red);
   }
 
-  function preview(c, kind, legal, variant) {
+  function preview(c, kind, legal, variant, sacrifice=false) {
     const placing = !kind;
     if (placing && legal) {
-      c.globalAlpha = .68; jewel(c, 0, variant); c.globalAlpha = 1;
+      c.globalAlpha = sacrifice ? .3 : .68; jewel(c, 0, variant); c.globalAlpha = 1;
     }
-    const rim = legal ? (placing ? "#baffef" : gold) : "#ff9288";
+    const rim = legal ? (placing && !sacrifice ? "#baffef" : gold) : "#ff9288";
+    if (sacrifice && legal) c.setLineDash([.14,.085]);
     box(c, .065, .065, .87, .87, .09, legal ? "#5ffad62b" : "#c82038ab", rim, .077);
+    if (sacrifice && legal) c.setLineDash([]);
     if (!legal) cross(c, "#fff");
     else if (kind === 2) shield(c);
-    else if (kind === 1) {
+    else if (kind === 1 || kind === 4) {
       c.fillStyle = "#071421df";
       c.beginPath(); c.arc(.5, .5, .34, 0, Math.PI*2); c.fill();
       c.beginPath();
@@ -231,7 +233,7 @@
           box(c, .026, .026, .948, .948, .065, wells[map ? 2 : (x+y)%2], "#78a3c620", .02);
           if (map) territory(c, map[i], tile);
         }
-        if (selected.has(i)) preview(c, 0, overlay.fits, variant);
+        if (selected.has(i)) preview(c, 0, overlay.fits, variant, overlay.kind===2);
         else if (ids[i] && ids[i]===overlay.targetId) preview(c, overlay.kind, overlay.targetValid, variant);
         else if (overlay.eligible?.has(ids[i])) box(c,.055,.055,.89,.89,.09,null,gold,.06);
       }

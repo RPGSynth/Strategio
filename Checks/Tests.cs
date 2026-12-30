@@ -86,6 +86,7 @@ static partial class Tests
         Check(!m.Siege(a, new Cell(8, 8)) && !m.Siege(a, a) && !m.Siege(a, new Cell(-1, 0)) &&
             !m.Fortify(a, b) && m.Turn == 1 && m.Filled == 1 && m.Bag.Count == 25,
             "Reject diagonal, overlap, off-board placement and fortifying a rival without spending a piece");
+        Check(m.CanPierce && !m.Siege(a, b, pierce: true) && m.Turn == 1, "An ordinary target cannot be pierced");
         Check(m.Siege(a, b) && m.Board[a.x, a.y] == -1 && m.Board[b.x, b.y] == 1 &&
             m.Filled == 1 && m.TileCount(1) == 1 && m.Protected(0), "Siege places the selected shape and removes the target");
         Check(m.Turn == 3 && m.LastActionTurn == 2 && m.Seat == 0 && m.LastSkipped.SequenceEqual(new[] { 1 }) &&
@@ -93,6 +94,10 @@ static partial class Tests
         Check(!m.Undo() && !m.Undo(m.Seat) && m.Undo(m.Approver) && !m.Undo(m.Approver), "One approved undo");
         Check(m.Turn == 1 && m.Filled == 1 && !m.Protected(0) && m.TileCount(0) == 1 && m.TileCount(1) == 0 &&
             m.Bag.Count == 25 && !m.SkipsNext(1) && !m.LastSkipped.Any(), "Undo includes automatic skips and restores the victim");
+        var replay = m.Fork();
+        Check(replay.Place(b) && replay.Turn == 2 && !replay.CanUndo && !replay.Undo(replay.Approver),
+            "Changing a replay from a siege to a build cannot bypass the lock by skipping fewer turns");
+        Check(replay.Pass() && replay.CanUndo, "Only the replaced action is locked");
         foreach (var side in Cell.Sides)
         {
             while (m.Seat == 0)
@@ -124,21 +129,43 @@ static partial class Tests
         Check(m.Place(a) && m.Pass() && m.Pass() && m.Pass() && m.Pass() && m.Seat == 0, "Three-seat setup");
         Pick(m, 1);
         Check(!m.Siege(a, b) && !m.Fortify(a, new Cell(8, 8)) && m.Fortify(a, b) && m.Fortified(1) &&
-            m.SkipsNext(0) && m.TileCount(0) == 2, "Fortify requires an adjacent placement and queues a skip");
-        Check(m.Undo(m.Approver) && !m.Fortified(1) && !m.SkipsNext(0) && m.Fortify(a, b), "Undo and replay a shield");
-        var guarded = m.Fork();
-        Check(guarded.Pass() && guarded.LastSkipped.SequenceEqual(new[] { 0 }) && guarded.Pass() && guarded.Seat == 0,
-            "Fortifying skips the owner's next scheduled turn");
-        Pick(guarded, 1);
-        Check(!guarded.Fortify(a, c), "No shield stacking");
+            m.SkipCount(0) == 1 && m.TileCount(0) == 1 && m.Tray(0).Count == 23 && m.LastPlaced == 0 &&
+            m.Board[b.x, b.y] == -1, "Fortify spends the adjacent shape and skips a turn without adding material");
+        Check(m.Undo(m.Approver) && !m.Fortified(1) && !m.SkipsNext(0) && m.Bag.Count == 24 &&
+            m.Fortify(a, b), "Undo and replay a shield");
+        Check(!m.CanUndo && !m.Undo(m.Approver), "Approved replay cannot be undone again");
+        var held = m.Fork();
+        Check(held.Pass() && held.LastSkipped.SequenceEqual(new[] { 0 }) && held.Pass() && held.Seat == 0 &&
+            held.Fortified(1), "A shield lasts through its owner's next playable turn");
+        Pick(held, 1);
+        Check(!held.Fortify(a, b) && held.Pass() && held.Fortified(1), "Shields persist without stacking");
+
         Pick(m, 1);
-        Check(m.Seat == 2 && m.Siege(a, c) && m.Filled == 3 && !m.Fortified(1) && m.Board[7, 7] == 0 &&
-            m.LastSkipped.SequenceEqual(new[] { 0 }) && m.SkipsNext(2), "Shield absorbs the attack while both placements remain");
-        Check(m.Undo(m.Approver) && m.Fortified(1) && !m.SkipsNext(2) && m.SkipsNext(0) && !m.Protected(0),
-            "Undo shield break and restore a pending skip");
-        Check(m.Siege(a, c) && m.Seat == 1 && m.Protected(0), "No second hit in the same round");
+        var pierce = m.Fork();
+        Check(m.Seat == 2 && m.Siege(a, c) && m.Filled == 2 && !m.Fortified(1) && m.PieceId[7, 7] == 1 &&
+            m.PieceId[8, 7] == 7 && m.SkipCount(2) == 1 && !m.Protected(0),
+            "Breaking a shield leaves both pieces and gives no player-wide immunity");
+        var follow = m.Fork();
+        Pick(follow, 1);
+        Check(follow.Seat == 1 && follow.Siege(a, b) && follow.Protected(0) && follow.TileCount(0) == 0,
+            "Another player can immediately attack the exposed piece");
+        Check(m.Undo(m.Approver) && m.Fortified(1) && m.SkipCount(0) == 1 && m.SkipCount(2) == 0 &&
+            m.Siege(a, c) && m.Pass() && m.Seat == 0, "Undo a shield break including the intervening skipped slot");
         Pick(m, 1);
-        Check(!m.Siege(a, new Cell(6, 7)), "Protected target cannot be attacked");
+        Check(m.Fortify(a, b) && m.Fortified(1), "A piece may be reinforced again after its shield breaks");
+
+        Check(pierce.CanPierce && pierce.Siege(a, c, pierce: true) && !pierce.Fortified(1) &&
+            pierce.TileCount(0) == 0 && pierce.TileCount(2) == 1 && pierce.Protected(0) && pierce.SkipCount(2) == 2,
+            "Piercing removes the whole protected piece, gives hit immunity and costs two future turns");
+        int spent = pierce.Tray(2).Count, skips = 0;
+        while (pierce.Seat != 2)
+        {
+            Check(pierce.Pass(), "Opponents can play while a pierce is being paid for");
+            skips += pierce.LastSkipped.Count(s => s == 2);
+            Check(pierce.SkipCount(2) == 2 - skips, "Each scheduled skip reduces the debt by one");
+        }
+        Check(skips == 2 && !pierce.SkipsNext(2) && pierce.Tray(2).Count == spent,
+            "Both skipped turns happen without losing any additional shapes");
 
         m = new Match(m.Setup, 1);
         Pick(m, 1);
@@ -161,9 +188,29 @@ static partial class Tests
         var attack = m.Fork();
         Check(attack.Siege(a, Beside(attack, a)) && attack.Turn == 3, "Final round permits attacking");
         Check(m.Fortify(b, Beside(m, b)) && m.Fortified(2) && m.Turn == 3, "Final round permits fortifying");
-        Check(m.Siege(b, Beside(m, b)) && !m.Fortified(2) && m.Finished && m.Reveal && m.Turn == 4,
+        var last = Beside(m, b);
+        Check(!m.CanPierce && !m.Siege(b, last, pierce: true) && m.Fortified(2) && m.Turn == 3,
+            "Piercing requires two future turns even with an affordable shape");
+        Check(m.Siege(b, last) && !m.Fortified(2) && m.Board[b.x, b.y] == 1 && m.Finished,
+            "An ordinary shield break remains legal through the final slot");
+        Check(attack.Siege(b, Beside(attack, b)) && attack.Finished && attack.Reveal && attack.Turn == 4,
             "The very last turn permits a siege without extending the match");
         Check(!m.CanUndo && !m.Undo(m.Approver), "No post-game rewinds");
+
+        foreach (int rounds in new[] { 3, 4 })
+        {
+            m = new Match(new Rules { Players = 2, Rounds = rounds, PlagueEnabled = false }, 9);
+            Pick(m, 1); Check(m.Place(a), "Opening placement");
+            Pick(m, 1); Check(m.Place(b), "Set up shielding cost test");
+            Check(m.Fortify(b, Beside(m, b)), "Guard a piece in round two");
+            var anchor = Beside(m, b);
+            bool enough = rounds == 4;
+            Check(m.CanPierce == enough && (m.TacticError(anchor, b, false, pierce: true) == null) == enough &&
+                m.Siege(b, anchor, pierce: true) == enough, "Piercing requires at least two future slots");
+            if (!enough)
+                Check(m.Fortified(2) && m.Siege(b, anchor) && !m.Protected(1),
+                    "With one future slot the player can still break the shield");
+        }
     }
 
     static bool Build(Match m, int start = 0)
@@ -237,6 +284,9 @@ static partial class Tests
                 foreach (var size in new[] { (4, 4), (4, 64), (64, 4), (8, 17), (25, 25), (64, 64) })
                 {
                     var m = new Match(new Rules { Width = size.Item1, Height = size.Item2, Players = count, PlagueEnabled = enabled }, count);
+                    Check(m.LastGrowth == (enabled ? Plague.Growth.Seed : Plague.Growth.None) &&
+                        m.Turn == 0 && m.Map.Plagued == m.LastBlack.Count && (m.Map.Plagued > 0) == enabled,
+                        "Only Plague games start with an outbreak before the first move");
                     var originalBag = m.Bag.ToArray();
                     Check(originalBag.Sum(p => p.Cells.Length) * count <= m.Board.Length, "Total material fits");
                     var starters = new HashSet<int>();
@@ -283,7 +333,8 @@ static partial class Tests
                         Check(m.Turn == turn + 1 && m.Tray(actor).Count == m.Setup.Deal - moves[actor], "One action per turn");
                         Check(m.Map.Combined + m.Map.PlagueScore <= m.Board.Length * Unit, "Score cap");
                         Check(m.Map.Plagued == m.Board.Cast<int>().Count(x => x == Plague.Black), "Black count matches board");
-                        Check(enabled == (m.LastGrowth != Plague.Growth.None), "Plague follows match setting");
+                        Check((enabled && !m.Finished) == (m.LastGrowth != Plague.Growth.None),
+                            "Only playable Plague turns have a fresh outbreak");
                         int assigned = m.Map.Owner.Cast<int>().Count(x => x != -1) + m.Map.SharedBy.Cast<int>().Count(mask => mask != 0);
                         Check(m.Map.Scores.Sum() + m.Map.PlagueScore == assigned * Unit, "Map matches exact scores");
                     }
@@ -322,8 +373,11 @@ static partial class Tests
         Tap(318, 673);
         var m = app.Game;
         Check(m != null && m.Remaining == 75, "Start using mouse");
+        var opening = m.LastBlack.ToArray();
+        Check(opening.Length is >= 1 and <= 3 && m.LastGrowth == Plague.Growth.Seed, "Visible Plague opener");
         Tap(525, 36); Tap(788, 443);
-        Check(m.Turn == 0 && m.Map.Plagued == 0, "Opening Plague help does not advance");
+        Check(m.Turn == 0 && m.Map.Plagued == opening.Length && m.LastBlack.SequenceEqual(opening),
+            "Opening Plague help does not advance");
         Frame("Escape");
         Tap(1364, 62); Tap(788, 443); Check(m.Turn == 0, "Pause blocks clicks"); Frame("Escape");
         Tap(1526, 563); Tap(1265, 239); Check(m.Selected == 9, "Tray navigation");
@@ -333,7 +387,8 @@ static partial class Tests
         Frame("U"); Frame("U"); Check(m.Turn == 1, "Shortcut cannot self-approve");
         Tap(608, 567); Check(m.Turn == 1, "Decline undo");
         Frame("Undo"); Tap(901, 570);
-        Check(m.Turn == 0 && m.Hand == hand && m.Selected == 9, "Approval restores orientation and selection");
+        Check(m.Turn == 0 && m.Hand == hand && m.Selected == 9 && m.LastBlack.SequenceEqual(opening),
+            "Approval restores orientation, selection and the opening outbreak");
         Frame("T"); Frame("Enter"); Tap(640, 350); Check(m.Turn == 1 && m.Scouting && m.Filled == 0, "Scout blocks clicks");
         Frame("T"); Frame("U"); Check(!m.Scouting && m.Turn == 1, "Scouting locked");
         Frame("P"); Frame("Enter"); Check(m.Turn == 2 && m.Filled == 0, "Confirm pass");
@@ -360,21 +415,29 @@ static partial class Tests
         Check(app.Game.Finished && app.Game.PlayersWin && app.Game.Map.Plagued == 0, "UI fills crowded classic board");
         Tap(1020, 783);
         Check(app.Game.Turn == 0 && app.Game.OpeningSeat == (first + 1) % 16, "Rematch changes opener");
-        app = new Table(canvas) { Seed = 312 };
-        app.Options.Players = 2;
-        app.Options.Rounds = 10;
-        app.Options.PlagueEnabled = false;
-        Frame("Enter");
-        m = app.Game;
-        Pick(m, 1); Tap(765, 420);
-        Pick(m, 1); Tap(811, 420);
-        Pick(m, 1); Frame("G"); Tap(811, 420);
-        Check(m.Turn == 2 && !m.Fortified(2), "Fortify waits for placement");
-        Tap(856, 420);
-        Check(m.Fortified(2) && m.Turn == 3, "Fortify through the board");
-        Pick(m, 1); Frame("X"); Tap(811, 420); Tap(811, 465);
-        Check(m.Turn == 6 && m.Filled == 4 && !m.Fortified(2) && m.LastSkipped.Count == 2,
-            "Break shield with adjacent shape and skip both builders' next slots");
+        foreach (bool pierce in new[] { false, true })
+        {
+            app = new Table(canvas) { Seed = 312 };
+            app.Options.Players = 2;
+            app.Options.Rounds = 10;
+            app.Options.PlagueEnabled = false;
+            Frame("Enter");
+            m = app.Game;
+            Pick(m, 1); Tap(765, 420);
+            Pick(m, 1); Tap(811, 420);
+            Pick(m, 1); Frame("G"); Tap(811, 420);
+            Check(m.Turn == 2 && !m.Fortified(2), "Fortify waits for placement");
+            Tap(856, 420);
+            Check(m.Fortified(2) && m.Turn == 3 && m.Filled == 2, "Fortify through the board");
+            Pick(m, 1); Frame("X"); Tap(811, 420); Tap(811, 465);
+            Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2), "Attacking a shield asks for the cost before spending");
+            Tap(800, 620);
+            Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2), "Cancelling a shield attack changes nothing");
+            Tap(811, 465); Tap(pierce ? 975 : 625, 520);
+            Check(m.Turn == 6 && m.Filled == (pierce ? 2 : 3) && !m.Fortified(2) &&
+                m.Protected(1 - m.LastActor) == pierce && m.SkipCount(m.LastActor) == (pierce ? 1 : 0) &&
+                m.LastSkipped.Count == 2, "Shield dialog commits only the chosen attack");
+        }
         app = new Table(canvas) { Seed = 312 };
         app.Options.Width = 64; app.Options.Height = 64; app.Options.Players = 16;
         Frame("Enter"); Frame();

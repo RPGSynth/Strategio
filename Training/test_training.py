@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from arena import Arena, row_bytes, sample_board
-from network import Inference, Network
+from network import CHECKPOINT_VERSION, Inference, Network
 from train import EVAL_RULES, Replay, resume_champion, update
 
 
@@ -22,7 +22,7 @@ class Tests(unittest.TestCase):
             net = Inference(model, a.actors, row_bytes(a), torch.device("cpu"), False)
             incumbent = Network(a.max_side, a.candidates)
             incumbent.policy[-1].bias.detach().fill_(1)
-            torch.save(dict(version=2, model=incumbent.state_dict(), optimizer={"step": 18},
+            torch.save(dict(version=CHECKPOINT_VERSION, model=incumbent.state_dict(), optimizer={"step": 18},
                             counts={"step": 20, "games": 101}, metrics={"eval_win": .95}), path)
             old = dict(best_eval=.95, best_step=20, eval_win=.8, eval_step=30, entropy=2.)
             result = dict(eval_win=.75, eval_rules=EVAL_RULES, eval_games=4)

@@ -20,17 +20,17 @@ Each player has a separate tray with the **same starting shapes**. The first pla
 
 Each action spends the selected shape. A siege or fortification also costs your next turn. Pick from your tray, rotate or flip, then click to build. The white outline marks a legal fit. Crosses mark a blocked move.
 
-The deal limits the total number of tiles to the board area. If no shape from your remaining tray fits anywhere, even after rotation and reflection, you can build one square with a shape. This keeps every seat in play even at 4 × 4 with 16 players in classic mode. In the final round you can still build, siege or fortify. There is no later turn to skip. The game ends after the last scheduled turn and its Plague response.
+The deal limits the total number of tiles to the board area. If no shape from your remaining tray fits anywhere, even after rotation and reflection, you can build one square with a shape. This keeps every seat in play even at 4 × 4 with 16 players in classic mode. In the final round you can still build, siege or fortify. There is no later turn to skip. The game ends as soon as the last scheduled turn is resolved.
 
 ![Strategio match with the scores, playing grid and piece tray](Docs/Match.png)
 
 ## The Plague
 
-One black shape of **one to three tiles** can appear each scheduled turn, including skips, passes and the final turn. The first lands at random. Each later piece shares an edge with a black square, with a **5% chance** of landing away from all black pieces. The Plague samples whole shapes of up to three tiles from the pooled starting trays with replacement. Players keep their own shapes.
+**The Plague moves first** on every scheduled turn, including the first turn and any turns that players skip. It tries to place one black shape of **one to three tiles**. It draws whole shapes from the pooled starting trays with replacement. Players keep their own shapes. No further draw occurs after the final turn.
 
-Block all open edges to contain the Plague. A blocked draw tries smaller whole shapes. If the Plague cannot spread, it waits for an opening or a successful jump. A siege can open a gap. Each black shape is a separate target, even when it touches other black shapes. Remove one with a siege or protect it with a shield. Clearing the last piece lets the Plague seed again. Click the black counter for the rules. A silver outline marks the newest piece.
+The first piece can land anywhere. While any black piece survives, every new shape must share an edge with a black square. A blocked draw tries smaller shapes. Seal all open edges and the Plague must wait for a gap. Destroy its **last** piece and it can land anywhere again at the start of the next turn. Each black shape is a separate target. Click the black counter for the rules. A silver outline marks new growth.
 
-**Each black square scores one point for the Plague alone**, even inside a captured or shared region. Black tiles also form walls and vote for territory. Add the Plague’s share of captured empty squares to its tile count. Compare that score with all players’ exact points combined after the final response.
+**Each black square scores one point for the Plague alone**, even inside a captured or shared region. Black tiles also form walls and vote for territory. Add the Plague’s share of captured empty squares to its tile count. Compare that score with all players’ exact points combined at the end of the last turn.
 
 - If the Plague equals or exceeds that total, the Plague wins. Nobody earns a player victory.
 - If the players beat the Plague, the highest individual score wins. Tied leaders share first place.
@@ -42,21 +42,23 @@ At the minimum size, four rounds give each player 12 tiles. Allowing another 12 
 
 The Plague still places at most one shape per turn. It sometimes samples extra shapes from the starting decks and keeps the smallest. The odds account for match length, crowding and player count. They never depend on the score.
 
-**When both sides exceed 10 squares**, the Plague favours smaller shapes as the shorter side grows, up to 20 squares across. If a siege removes at least two rival player tiles, that response and the following response favour smaller shapes even more. Breaking a shield or removing a single tile does not trigger this effect. Consecutive effects never stack.
+**When both sides exceed 10 squares**, the Plague favours smaller shapes as the shorter side grows, up to 20 squares across. If a siege removes at least two rival player tiles, the next two draws favour smaller shapes even more. Breaking a shield or removing a single tile does not trigger this effect. Consecutive effects never stack.
 
-The [balance study](Docs/Plague-balance.md) compares the new phone AI with and without lookahead on 375 deals and explains the earlier wide-board adjustment.
+The [historical balance study](Docs/Plague-balance.md) covers earlier versions of the phone AI and the wide-board adjustment.
 
 ## Tactics
 
-A siege or fortification places your selected shape on empty squares beside the target. Your piece stays in play. **Your next scheduled turn is skipped**, even if you open the next round immediately. The skip costs no second shape. Each skipped turn still gives the Plague one growth attempt, so the display can show several new black pieces after a single action.
+For both siege and fortification, the selected shape must fit on empty squares and share an edge with the target. Each skipped turn still starts with a Plague draw and costs no additional shape.
 
-- **Siege** removes a rival or black shape no larger than your new placement. Your new piece must share an edge with the target. There is no attack quota. A hit player is protected for the rest of the round and until their next scheduled turn. The Plague has no such protection.
-- **Fortify** shields one of your pieces or a black piece. Place a shape of any size sharing an edge with the target. The next siege breaks the shield and leaves the target in place. Shields cannot stack.
+- **Siege** removes an unshielded rival or black shape of equal or smaller size. Your attacking shape stays on the board. Skip your next turn. After losing a piece, a player is protected until the round ends and they have taken another playable turn. The Plague gets no such immunity.
+- **Fortify** sacrifices the selected shape beside one of your pieces or a black piece. The sacrificed shape disappears. Skip your next turn. Only the chosen piece gains a shield. It lasts until removed, and shields cannot stack.
+- **Attack a shield** with an equal or larger shape. Keep your attacking piece in either case. **Break** removes just the shield and costs one future turn. The target survives and its owner gains no immunity. **Remove piece** (called **Pierce shield** on the phone) removes both shield and target and costs two future turns. You must have both turns left to choose it.
+- In the final round, ordinary attacks, shield breaks and fortifications are still legal. There is no future turn to skip.
 - **Scout** spends a shape to see the territory map and scores. Other players can look away while the scout reviews the map. End scouting to hide it and hand over the board. During normal play the roster shows tile counts.
 - **Pass** discards your selected shape. Pass and Scout are unavailable in the final round.
-- **Request undo** asks another player to approve the last action on the shared device. Only one action can be taken back. This also rewinds any automatic skips and their Plague responses. Repeating the same action produces the same response. Scouting and finished results are final. Approval uses the honour system.
+- **Request undo** asks for approval on the shared device. It restores the position just before the last action, including its opening Plague draw, and reverses any automatic skips and later growth. The replacement move is final, even if you pick a different action. Scouting and finished results are final. Approval uses the honour system.
 
-![Placing a five-tile shape beside a black piece to break its shield](Docs/Siege.png)
+![Choosing whether to break a shield or destroy the protected piece](Docs/Siege.png)
 
 ## Scoring
 

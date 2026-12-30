@@ -17,7 +17,7 @@ namespace Strategio
     // keyboard shortcuts and hit tests use the same 1600 x 900 space.
     public sealed partial class Table
     {
-        enum Dialog { None, People, Length, Help, Pause, Abandon, Results, Pass, Consent, Scout, Tactics, Outbreak }
+        enum Dialog { None, People, Length, Help, Pause, Abandon, Results, Pass, Consent, Scout, Tactics, Outbreak, ShieldAttack }
         readonly Canvas c;
         readonly string[] names = (string[])Titles.Clone();
         public readonly Rules Options = new Rules();

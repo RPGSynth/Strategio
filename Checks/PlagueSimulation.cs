@@ -25,6 +25,7 @@ static class PlagueSimulation
                     int stalled = 0, rescued = 0;
                     while (!m.Finished)
                     {
+                        if (m.LastGrowth == Plague.Growth.Contained) stalled++;
                         if (tactics > 0 && m.CanPass && rng.Next(tactics) == 0) m.Pass();
                         else
                         {
@@ -38,7 +39,6 @@ static class PlagueSimulation
                             }
                             if (j == m.Board.Length) throw new Exception("Stranded player");
                         }
-                        if (m.LastGrowth == Plague.Growth.Contained) stalled++;
                     }
                     scores[i] = (m.PlagueWins ? 1 : 0, m.Map.Plagued, (double)m.Map.PlagueScore / Territory.Unit,
                         (double)m.Map.Combined / Territory.Unit, stalled, rescued);

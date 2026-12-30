@@ -21,32 +21,44 @@ def dimensions(text):
 def measure(worker, policy, w, h, games, seed):
     # A size gets the same deals regardless of order or the other sizes tested.
     rng = random.Random(seed + 100 * w + h)
-    wins = ties = sieges = stalls = points = black = territory = moves = 0
+    wins = ties = sieges = stalls = cleared = points = black = territory = turns = 0
+    pierces = breaks = shields = reseeds = 0
     for _ in range(games):
         worker.act(policy, dict(op="start", width=w, height=h, plague=True, watch=True,
                                 seed=rng.randrange(2**31), side=SIDE, k=CANDIDATES))
-        while not worker.state["finished"]:
-            previous = worker.state["turn"]
+        while True:
+            g = worker.state
+            # Growth precedes the active turn and each skipped slot. The opening
+            # state contains the seed. A finished state can only add skipped draws.
+            slots = len(g["skipped"]) + int(not g["finished"])
+            turns += slots
+            if g["black"]:
+                draws = {g["ids"][i] for i in g["lastBlack"]}
+                stalls += slots - len(draws)
+            if g["finished"]:
+                break
             worker.act(policy, dict(op="next"))
-            # A single action can advance several scheduled turns after tactics.
-            turns = worker.state["turn"] - previous
-            moves += turns
-            draws = {worker.state["ids"][i] for i in worker.state["lastBlack"]}
-            stalls += turns - len(draws)
-            sieges += worker.state["lastMove"]["kind"] == 1
-        g = worker.state
+            action = worker.state["lastMove"]
+            sieges += action["kind"] in (1, 4)
+            pierces += action["kind"] == 4
+            breaks += action["absorbed"]
+            shields += action["kind"] == 2
+            reseeds += action["reseeded"]
         combined = g["combined"]
         if (g["winner"] == "plague") != (g["plagueScore"] >= combined):
             raise RuntimeError("Winner and combined scores disagree.")
         wins += g["winner"] == "plague"
         ties += g["plagueScore"] == combined
+        cleared += g["black"] == 0
         black += g["black"]
         territory += g["plagueScore"] - g["black"]
         points += combined
     print(f"{w}x{h}  {wins}/{games} Plague wins ({wins/games:.1%}, {ties} on equal scores)  "
-          f"per turn: team {points/moves:.3f}, Plague {(black+territory)/moves:.3f} "
-          f"({black/moves:.3f} tiles + {territory/moves:.3f} territory)  "
-          f"per game: sieges {sieges/games:.2f}, stalls {stalls/games:.3f}", flush=True)
+          f"clear at finish {cleared}/{games}  "
+          f"per turn: team {points/turns:.3f}, Plague {(black+territory)/turns:.3f} "
+          f"({black/turns:.3f} tiles + {territory/turns:.3f} territory)  "
+          f"per game: sieges {sieges/games:.2f} ({breaks/games:.2f} breaks, {pierces/games:.2f} pierces), "
+          f"reinforcements {shields/games:.2f}, reseeds {reseeds/games:.2f}, stalls {stalls/games:.3f}", flush=True)
 
 
 def main():

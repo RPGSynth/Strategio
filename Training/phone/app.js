@@ -38,7 +38,7 @@ const client = savedClient || Array.from(crypto.getRandomValues(new Uint8Array(1
 store(clientKey,client);
 let game, policy, revision, busy = false, inGame = false, connected = false;
 let slot = 0, transform = 0, kind = 0, aim = null, target = null, map = false, zoom = false, toastTimer;
-const labels = ["Place piece","Place & attack","Place & reinforce","Pass","Scout"];
+const labels = ["Place piece","Place & attack","Reinforce","Pass","Pierce shield","Scout"];
 const prefersPlague = () => $("plague").getAttribute("aria-checked") === "true";
 function toast(text) {
   clearTimeout(toastTimer);
@@ -65,9 +65,12 @@ $("close").onclick=()=>$("modal").close();
 $("help").onclick=()=>dialog("How to play",
   "<p><strong>Watch AI vs AI.</strong> Azure and Crimson both use the best loaded policy. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
   "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Confirm with Place piece. Each action spends a shape.</p>"+
-  "<p><strong>Attack or reinforce.</strong> Open Tactics any round. Preview a placement, then tap a piece sharing an edge with it. Attack a red or black piece no larger than your placement, or shield a blue or black piece of any size. A shield absorbs one attack. Either tactic skips your next scheduled turn if you have one.</p>"+
+  "<p><strong>Attack.</strong> In Tactics, preview your shape beside a red or black piece of equal or smaller size. Tap the target, then confirm. Remove the piece or, if shielded, break only its shield. Your shape stays. You skip your next turn if you have one.</p>"+
+  "<p><strong>Pierce.</strong> Choose Pierce to remove a shield and its piece together. Your shape stays and you skip two turns. You must have two future turns left.</p>"+
+  "<p><strong>Reinforce.</strong> Spend your shape beside a blue or black piece. Your shape disappears and you skip your next turn if you have one. Shields last until broken and cannot stack.</p>"+
   "<p><strong>Win territory.</strong> Exposed tiles earn one point. Block every horizontal and vertical route to the edge. The color with the most distinct boundary tiles claims the empty squares and keeps its enclosed pieces. Tied leaders split the space. The territory map marks claimed space with stars, ties with stripes and lost tiles with crosses.</p>"+
-  "<p><strong>The Plague.</strong> A black shape of up to three tiles can spread each turn, even on a skip, with a 5% chance to jump. Black tiles always score and can win territory. Beat the full Plague score together, then outscore Crimson. The Plague wins equal totals. If the players beat it but tie each other, they share first place.</p>"+
+  "<p><strong>The Plague moves first.</strong> A black shape of up to three tiles appears before the opening move. Before each later turn, including skips, it grows along a black edge. Block every open edge to contain it. Only a complete wipeout lets it restart anywhere before the next turn. There is no growth after the last turn.</p>"+
+  "<p><strong>Beat the Plague together.</strong> Black tiles always score and can win territory. Your combined score must exceed the Plague score. The Plague wins equal totals. If you beat it, the higher player score wins. Tied players share first place.</p>"+
   "<p><strong>Intelligence.</strong> In a duel, Scout reveals exact scores for one turn. The AI always sees all three scores and the combined lead or deficit. Pass and Scout close in the final round.</p>"+
   "<p><strong>Best policy.</strong> Refresh loads the saved benchmark leader for the next AI move. Each AI searches 16 possible continuations per turn. The percentage is its credit against a random builder. Shared wins count half.</p>");
 async function post(op, params={}) {
@@ -176,7 +179,7 @@ function dimensions() {
   const rounds=Math.max(prefersPlague()?4:7,Math.round(.06*area));
   // Match uses nearest-even rounding for exact half rounds.
   const deal=(area*6%200===50 && rounds> (prefersPlague()?4:7))?rounds-1:rounds;
-  $("conditions").innerHTML="<strong>"+deal+" rounds</strong> · "+(prefersPlague()?"Combined points must beat the Plague.":"Highest territory score wins.");
+  $("conditions").innerHTML="<strong>"+deal+" rounds</strong> · "+(prefersPlague()?"The Plague moves first. Beat its score together.":"Highest territory score wins.");
   if(!inGame)art();
 }
 for(const id of ["width","height"]){
@@ -261,8 +264,10 @@ function overlay() {
   for(const id of ids)if(id)sizes.set(id,(sizes.get(id)||0)+1);
   function targetError(i) {
     const owner=board[i],id=ids[i];
-    if(kind===1) {
+    if(kind===1 || kind===4) {
       if(owner!==1 && owner!==-2)return game.plague?"Choose a red or black piece.":"Choose a red piece.";
+      if(kind===4 && !game.canPierce)return "Piercing requires two future turns.";
+      if(kind===4 && !game.shields.includes(id))return "Pierce requires a shielded target.";
       if(owner===1 && game.protected[1])return "Crimson is protected after an attack.";
       if(points.length<sizes.get(id))return "Place at least "+sizes.get(id)+" tiles to attack this piece.";
     }else{
@@ -296,7 +301,7 @@ function paint(){
   DuelBoard.draw($("board"),game,o);
   const ready=!!o.valid;
   $("commit").disabled=!ready;
-  byId("commit",labels[kind]);
+  byId("commit",kind===1 && game.shields.includes(o.targetId)?"Break shield":labels[kind]);
   visible("cancel",kind!==0);
   const msg=$("feedback");
   msg.className="feedback";
@@ -306,8 +311,10 @@ function paint(){
     msg.textContent=map?"Stars score territory. Stripes split it. Crosses score zero.":"Showing pieces and shields.";
   }else if(kind){
     if(ready || o.error)msg.classList.add(ready?"good":"warn");
-    const action=kind===2?"Shield piece":game.shields.includes(o.targetId)?"Break shield":"Remove piece";
-    msg.textContent=o.error || (ready ? action+(game.finalRound?".":" and skip your next turn.") :
+    const action=kind===2?"Spend your shape to add a shield":kind===4?"Remove shield and piece":
+      game.shields.includes(o.targetId)?"Break shield only":"Remove piece";
+    const cost=kind===4?". Skip two turns.":game.finalRound?".":". Skip one turn.";
+    msg.textContent=o.error || (ready ? action+cost :
       !aim ? (target?"Tap empty space beside the target.":"Preview a placement beside the target.") :
       o.eligible.size?"Tap a gold outline to choose the target.":"No target here. Try a different placement.");
   }else if(aim){
@@ -347,7 +354,7 @@ $("flip").onclick=()=>{transform=((transform^4)&4)|((4-(transform%4))%4);drawTra
 $("cancel").onclick=()=>{kind=0;target=null;configure();paint();drawTray()};
 function configure(){
   $("rotate").disabled=$("flip").disabled=game.singleFallback;
-  byId("handStatus",game.finalRound?"Final round":kind?"Skip next turn":game.tray.length+(game.tray.length===1?" piece left":" pieces left"));
+  byId("handStatus",game.finalRound?"Final round":kind===4?"Skip two turns":kind?"Skip next turn":game.tray.length+(game.tray.length===1?" piece left":" pieces left"));
 }
 const paces=[1,2,4,0.5];
 let pace=paces.includes(+read("pace"))?+read("pace"):1;
@@ -356,28 +363,40 @@ const seatName=seat=>seat===0?"Azure":"Crimson";
 function moveName(m) {
   const victim=m.target===-2?"the Plague":m.target===m.seat?"its own piece":seatName(m.target);
   if(m.kind===1)return (m.absorbed?"broke a shield on ":"attacked ")+victim;
+  if(m.kind===4)return "pierced "+victim+"’s shield and removed the piece";
   if(m.kind===2)return "reinforced "+victim;
   if(m.kind===0)return "placed "+m.cells.length+(m.cells.length===1?" tile":" tiles");
   return m.kind===3?"passed":"scouted";
 }
 function skipNote(g) {
   const name=seat=>seat===0&&!g.watch?"You":seatName(seat);
-  const skipped=g.skipped.length?" "+g.skipped.map(name).join(" and ")+" skipped.":"";
-  const pending=g.skipsNext.flatMap((skip,i)=>skip?[name(i)]:[]);
-  return skipped+(pending.length?" "+pending.join(" and ")+" will skip next turn.":"");
+  return g.skipCount.map((pending,seat)=>{
+    const skipped=g.skipped.filter(s=>s===seat).length;
+    return (skipped?" "+name(seat)+" skipped "+(skipped===1?"a turn.":skipped+" turns."):"")+
+      (pending?" "+name(seat)+" will skip "+(pending===1?"the next turn.":"two turns."):"");
+  }).join("");
+}
+function growthNote(g) {
+  if(!g.plague)return "";
+  if(!g.black)return " The Plague was cleared on the last turn.";
+  if(!g.lastBlack.length)return g.lastGrowth==="Contained"?" The Plague is contained.":"";
+  const n=g.lastBlack.length;
+  const tiles=n+(n===1?" black tile":" black tiles");
+  if(!g.lastMove)return " The Plague opens with "+tiles+".";
+  const slots=g.lastMove.skipped.length+(g.finished?0:1);
+  if(g.lastMove.reseeded)return " The Plague restarted after a wipeout.";
+  return " "+tiles+" added"+(slots>1?" over "+slots+" turns":g.finished?" before the skip":" before this turn")+".";
 }
 function reportMove(g) {
   const m=g.lastMove;
-  if(!m)return seatName(g.seat)+" opens this game.";
-  const growth=g.lastBlack.length;
-  const spread=growth?" "+growth+" black "+(growth===1?"tile":"tiles")+(m.skipped.length?" in "+(1+m.skipped.length)+" turns":"")+".":"";
-  return seatName(m.seat)+" "+moveName(m)+"."+skipNote(g)+spread;
+  if(!m)return (growthNote(g)+" "+seatName(g.seat)+" plays first.").trimStart();
+  return seatName(m.seat)+" "+moveName(m)+"."+skipNote(g)+growthNote(g);
 }
 function showWatch(g){
   const done=g.finished;
   const result={human:"Azure wins",ai:"Crimson wins",plague:"The Plague wins",shared:"Shared victory"};
   byId("turn",done?result[g.winner]:seatName(g.seat)+(running?" to move":" · paused"));
-  byId("handStatus","Turn "+g.turn+" / "+g.total);
+  byId("handStatus","Turn "+(done?g.total:g.turn+1)+" / "+g.total);
   $("progress").style.width=(100*g.turn/g.total)+"%";
   $("toggleRun").innerHTML=icon(running?"pause":"play")+(running?(done?"Hold":"Pause"):"Resume");
   byId("step",done?"New game":"Step");
@@ -386,8 +405,9 @@ function showWatch(g){
   byId("view",map?"Show pieces":"Show territory");
   byId("combined",g.plague?"Team "+fmt(g.combined)+" · Plague "+fmt(g.plagueScore):g.width+" × "+g.height+" · Classic");
   byId("version","Both AIs · "+fmt(policy.step));
+  const mode=g.plague?(g.black?"Plague on":"Plague cleared"):"Classic";
   const detail=map && g.plague?"Plague · "+g.black+" tiles + "+fmt(g.plagueScore-g.black)+" territory.":
-    g.smallerNextDraw?"The next Plague draw favors small shapes.":"AI vs AI · "+g.width+" × "+g.height+" · "+(g.plague?"Plague on":"Classic");
+    g.black && g.smallerNextDraw?"The next Plague draw favors small shapes.":"AI vs AI · "+g.width+" × "+g.height+" · "+mode;
   const tie=g.plague && g.combined===g.plagueScore?"Plague wins equal totals. ":"";
   byId("last",done?tie+(running?"A new match starts soon.":map?detail:"Tap New game to watch another."):detail);
   if(!done)$("scores").children[g.seat].classList.add("moving");
@@ -428,8 +448,10 @@ function render(){
   $("board").setAttribute("aria-label",g.watch?"AI vs AI game board":"Game board. Tap a square to preview.");
   if(g.watch){showWatch(g);paint();return}
   const replies=g.replies||[];
-  byId("last",(replies.length?"Crimson "+replies.map(moveName).join(", then ")+".":g.finished?"Match complete.":g.scouting?"Scouting spends your selected piece.":g.turn===0?"You open this duel.":"You play again.")+skipNote(g));
-  if(g.smallerNextDraw)byId("last",$("last").textContent+" The next Plague draw favors small shapes.");
+  const action=replies.length?"Crimson "+replies.map(moveName).join(", then ")+".":g.finished?"Match complete.":
+    g.scouting?"Scouting spends your selected piece.":g.turn===0?(g.plague?"":"You play first."):"You play again.";
+  const relief=g.black && g.smallerNextDraw?" The next Plague draw favors small shapes.":"";
+  byId("last",(action+skipNote(g)+growthNote(g)+relief).trimStart());
   if(end){
     byId("turn",g.scouting?"Scouting":({human:"You win",ai:"Crimson wins",plague:"The Plague wins",shared:"Shared victory"})[g.winner]);
     byId("handStatus",g.scouting?"Exact scores":"Final scores");
@@ -464,24 +486,26 @@ $("finish").onclick=()=>game.scouting?request("endScout"):showLobby();
 $("again").onclick=()=>start(game.width,game.height,game.plague);
 $("map").onclick=()=>{map=!map;render()};
 $("tactics").onclick=()=>{
-  const black=game.plague?" or black":"";
-  const canAttack=game.black>0 || (game.tiles[1]>0 && !game.protected[1]);
+  const black=game.black?" or black":"";
+  const attackable=(_,i)=>game.board[i]===-2 || (game.board[i]===1 && !game.protected[1]);
+  const canAttack=game.ids.some(attackable);
+  const canPierce=game.canPierce && game.ids.some((id,i)=>attackable(id,i) && game.shields.includes(id));
   const canShield=game.ids.some((id,i)=>(game.board[i]===0||game.board[i]===-2) && !game.shields.includes(id));
   const items=[
-    ["Attack","Place a piece beside a red"+black+" target of equal or smaller size. Break its shield or remove it.",!canAttack],
-    ["Reinforce","Place a piece beside a blue"+black+" target to shield it against one attack.",!canShield],
-    ["Pass turn","Discard your selected piece.",game.finalRound],
-    ["Scout territory","Reveal both scores and the territory map for this turn.",game.finalRound]
+    [1,"Attack","Remove a red"+black+" piece or break only its shield. Your shape stays.",!canAttack],
+    [4,"Pierce shield","Remove both shield and piece. Your shape stays. Requires two turns to skip.",!canPierce],
+    [2,"Reinforce","Sacrifice your shape to shield a blue"+black+" target until the shield breaks.",!canShield],
+    [3,"Pass turn","Discard your selected piece.",game.finalRound],
+    [5,"Scout territory","Reveal both scores and the territory map for this turn.",game.finalRound]
   ];
-  const cost=game.finalRound?"Final round. Attack and reinforce are still available.":
-    "Attack or reinforce to place your shape now and skip your next turn."+(game.plague?" The Plague still spreads during skips.":"");
-  dialog("Tactics",'<p>'+cost+'</p>'+
-    items.map(([name,desc,off],i)=>'<button data-tactic="'+(i+1)+'" '+(off?'disabled':'')+'>'+name+'<small>'+desc+'</small></button>').join(""),null);
+  const cost=game.finalRound?"Final round. No turn left to skip.":"Attack or reinforce to skip your next turn. Pierce skips two.";
+  dialog("Tactics",'<p>Touch an edge of your target. Attacks require an equal or larger shape. '+cost+'</p>'+
+    items.map(([id,name,desc,off])=>'<button data-tactic="'+id+'" '+(off?'disabled':'')+'>'+name+'<small>'+desc+'</small></button>').join(""),null);
   document.querySelectorAll("[data-tactic]").forEach(b=>b.onclick=()=>{
     $("modal").close();
     const id=+b.dataset.tactic;
-    if(id<3){kind=id;target=null;configure();drawTray();paint()}
-    else dialog(labels[id]+"?",items[id-1][1]+" This costs your selected shape and one turn.",labels[id],()=>move(id));
+    if(id===1 || id===2 || id===4){kind=id;target=null;configure();drawTray();paint()}
+    else dialog(labels[id]+"?",items.find(item=>item[0]===id)[2]+" This costs your selected shape and one turn.",labels[id],()=>move(id));
   });
 };
 new ResizeObserver(()=>{if(inGame){paint();drawTray()}else art()}).observe(document.querySelector("main"));

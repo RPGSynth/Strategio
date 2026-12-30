@@ -15,7 +15,7 @@ import time
 import torch
 from waitress import create_server
 
-from network import Network
+from network import CHECKPOINT_VERSION, Network
 
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE / "PhoneEngine/bin/Release/net8.0/PhoneEngine.dll"
@@ -41,7 +41,7 @@ class Champion:
         # The trainer publishes by replacement. Take a quick byte snapshot to
         # avoid holding its file open during deserialization on Windows.
         data = torch.load(io.BytesIO(self.path.read_bytes()), map_location="cpu", weights_only=True)
-        if data["version"] != 2:
+        if data["version"] != CHECKPOINT_VERSION:
             raise ValueError("Incompatible checkpoint")
         model = Network(SIDE, CANDIDATES)
         model.load_state_dict(data["model"])
@@ -192,9 +192,9 @@ class Table:
                     raise Problem("That action belongs to a different game mode.")
                 command = dict(op=op)
                 if op == "move":
-                    for key, limit in (("slot", 255), ("transform", 7), ("kind", 4), ("x", 19), ("y", 19)):
+                    for key, limit in (("slot", 255), ("transform", 7), ("kind", 5), ("x", 19), ("y", 19)):
                         command[key] = number(data, key, 0, limit)
-                    if command["kind"] in (1, 2):
+                    if command["kind"] in (1, 2, 4):
                         for key in ("targetX", "targetY"):
                             command[key] = number(data, key, 0, 19)
                 game.act(self.policy, command)

@@ -45,11 +45,11 @@ sealed class Duel
             case "move":
                 if (watch) return Error("Both seats are controlled by the AI.");
                 if (game.Seat != Human) return Error("Wait for Crimson to play.");
-                if (request.kind is not (>= 0 and <= 4)) return Error("Unknown action.");
+                if (request.kind is not (>= 0 and <= 5)) return Error("Unknown action.");
                 if (request.slot is not int slot || (uint)slot >= game.Bag.Count) return Error("Select a shape in your tray.");
                 if (request.transform is < 0 or > 7) return Error("Invalid orientation.");
-                if (request.kind <= 2 && (request.x == null || request.y == null)) return Error("Select a square.");
-                if (request.kind is 1 or 2 && (request.targetX == null || request.targetY == null))
+                if (request.kind is 0 or 1 or 2 or 4 && (request.x == null || request.y == null)) return Error("Select a square.");
+                if (request.kind is 1 or 2 or 4 && (request.targetX == null || request.targetY == null))
                     return Error("Choose a target next to your placement.");
                 return Apply(new Choice(slot, request.transform ?? 0, request.x ?? 0, request.y ?? 0,
                                         request.kind.Value, request.targetX ?? -1, request.targetY ?? -1));
@@ -135,20 +135,24 @@ sealed class Duel
         next.Select(move.Slot);
         int? target = null;
         bool absorbed = false;
-        if (move.Kind is 1 or 2)
+        bool clearedPlague = false;
+        if (move.Kind is 1 or 2 or 4)
         {
             if (move.Transform >= 4) next.Flip();
             for (int i = move.Transform % 4; i > 0; i--) next.Rotate(true);
             var victim = new Cell(move.TargetX, move.TargetY);
-            string reason = next.TacticError(new Cell(move.X, move.Y), victim, move.Kind == 2);
+            string reason = next.TacticError(new Cell(move.X, move.Y), victim, move.Kind == 2, move.Kind == 4);
             if (reason != null) return Error(reason);
             target = game.Board[victim.x, victim.y];
-            absorbed = move.Kind == 1 && game.Fortified(game.PieceId[victim.x, victim.y]);
+            int id = game.PieceId[victim.x, victim.y];
+            absorbed = move.Kind == 1 && game.Fortified(id);
+            clearedPlague = target == Plague.Black && move.Kind != 2 && !absorbed && game.SizeOf(id) == game.Map.Plagued;
         }
-        if (move.Kind == 4 ? !next.Scout() : !move.Apply(next))
-            return Error(move.Kind >= 3 ? "Passing and scouting close in the final round." : "Choose a legal placement.");
-        int[] cells = move.Kind >= 3 ? Array.Empty<int>() : move.Cells(game).Select(Index).ToArray();
-        lastMove = new { seat = game.Seat, kind = move.Kind, cells, target, absorbed, skipped = next.LastSkipped };
+        if (move.Kind == 5 ? !next.Scout() : !move.Apply(next))
+            return Error(move.Kind is 3 or 5 ? "Passing and scouting close in the final round." : "Choose a legal placement.");
+        int[] cells = move.Kind is 0 or 1 or 4 ? move.Cells(game).Select(Index).ToArray() : Array.Empty<int>();
+        bool reseeded = clearedPlague && next.LastBlack.Count > 0;
+        lastMove = new { seat = game.Seat, kind = move.Kind, cells, target, absorbed, reseeded, skipped = next.LastSkipped };
         game = next;
         candidates = leaf = null;
         return State();
@@ -191,13 +195,14 @@ sealed class Duel
             board, ids, shields,
             @protected = new[] { game.Protected(Human), game.Protected(Ai) },
             skipsNext = new[] { game.SkipsNext(Human), game.SkipsNext(Ai) },
+            skipCount = new[] { game.SkipCount(Human), game.SkipCount(Ai) }, canPierce = game.CanPierce,
             tiles = new[] { game.TileCount(Human), game.TileCount(Ai) },
             black = game.Map.Plagued, plagueScore = (double)game.Map.PlagueScore / Territory.Unit,
             combined = reveal ? (double?)game.Map.Combined / Territory.Unit : null,
             smallerNextDraw = game.SmallerNextDraw,
             tray = game.Tray(Human).Select(s => s.Cells.Select(c => new[] { c.x, c.y })),
             selectedSlot, selectedTransform,
-            lastBlack = game.LastBlack.Select(Index),
+            lastGrowth = game.LastGrowth.ToString(), lastBlack = game.LastBlack.Select(Index),
             scores = reveal ? game.Map.Scores.Select(score => (double)score / Territory.Unit) : null,
             territory, winner, lastMove
         };

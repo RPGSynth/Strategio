@@ -3,6 +3,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+CHECKPOINT_VERSION = 3  # Separate shield-breaking and piercing attacks, counted skips.
+
 
 class Block(nn.Module):
     def __init__(self):
@@ -31,7 +33,7 @@ class Network(nn.Module):
         nn.init.zeros_(self.policy[-1].weight)
         nn.init.zeros_(self.policy[-1].bias)
         self.register_buffer("scales", torch.tensor(
-            [1, 1, 1, 1, 5, 5, 64, 64, 21, 5, 5, 10, 10, 10, 10, 10, 1, 5, 1, 5, 5], dtype=torch.float))
+            [1, 1, 1, 1, 5, 5, 64, 64, 21, 5, 5, 10, 10, 10, 10, 10, 1, 1, 1, 5, 5], dtype=torch.float))
 
     def forward(self, raw):
         n = len(raw)
