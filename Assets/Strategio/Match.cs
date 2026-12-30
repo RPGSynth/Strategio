@@ -215,7 +215,7 @@ namespace Strategio
         public int SizeOf(int id) => SquaresOf(id).Length;
         public bool CanUndo => Turn > 0 && CanAct && LastActionTurn > lastUndone &&
             history[LastActionTurn - 1].Kind != Action.Scout;
-        public int Approver => LastActor == Seat ? (Seat + 1) % Setup.Players : LastActor;
+        public int Approver => LastActor == Seat ? (Seat + 1) % Setup.Players : Seat;
 
         enum Action { Place, Siege, BreakShield, Fortify, Scout, Pass, Skip }
         sealed class Move
@@ -317,6 +317,9 @@ namespace Strategio
                     int k = start + rng.Next(j + 1);
                     sizes[start + j] = sizes[k];
                     sizes[k] = count == 1 ? 3 : 1 + (int)Math.Round(4.0 * j / (count - 1));
+                    // A four-round Plague deal needs a three-tile draw. Use
+                    // 1/3/3/5 to keep the same 12 tiles and both extremes.
+                    if (Setup.PlagueEnabled && rounds == 4 && (j == 1 || j == 2)) sizes[k] = 3;
                 }
             }
             // Crowded classic games can use smaller boards and longer deals.
@@ -357,7 +360,7 @@ namespace Strategio
 
         void Refresh()
         {
-            Map = new Territory(Board, Setup.Players);
+            Map = new Territory(Board, Setup.Players, pieceIds: PieceId);
             Hand = null;
             Selected = -1;
             SingleFallback = false;
@@ -461,7 +464,9 @@ namespace Strategio
         {
             if (owner == Plague.Black) return false;
             int hit = lastHit[owner];
-            return hit > 0 && ((hit - 1) / Setup.Players == Turn / Setup.Players || hit > lastTurn[owner]);
+            // A response ends immunity immediately. Even a player paying
+            // skip costs cannot extend it past one cycle of scheduled slots.
+            return hit > lastTurn[owner] && Turn - hit < Setup.Players;
         }
 
         public string TargetError(Cell target, bool fortify, bool pierce = false)

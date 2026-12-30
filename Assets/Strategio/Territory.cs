@@ -3,12 +3,12 @@ using System.Collections.Generic;
 
 namespace Strategio
 {
-    // One point per exposed square. Inside a wall, each distinct boundary
-    // square votes once. Tied leaders share empty cells and keep their own tiles.
+    // One point per exposed square. Each distinct tile of a pocket's outer
+    // wall votes once. Tied leaders share empty cells and keep their own tiles.
     public sealed class Territory
     {
-        // Only empty squares connect pockets. Occupied walls vote on
-        // each side. A solid interior has no adjacent empty square.
+        // Only empty squares connect pockets. A divider can vote on both
+        // sides. A solid interior has no adjacent empty square.
         enum Zone : byte { Wall, Outside, Pocket, Solid }
 
         // Up to 16 players and the Plague can share a region. LCM(1..17)
@@ -29,9 +29,11 @@ namespace Strategio
         public readonly int[,] Owner;
         public readonly bool[,] Enclosed, Occupied;
 
-        public Territory(int[,] seats, int players, bool shareTies = true)
+        public Territory(int[,] seats, int players, bool shareTies = true, int[,] pieceIds = null)
         {
             int w = seats.GetLength(0), h = seats.GetLength(1);
+            if (pieceIds != null && (pieceIds.GetLength(0) != w || pieceIds.GetLength(1) != h))
+                throw new ArgumentException("Piece IDs must match the board dimensions.", nameof(pieceIds));
             Owner = new int[w, h];
             SharedBy = new int[w, h];
             Scores = new long[players];
@@ -96,7 +98,38 @@ namespace Strategio
                         zone[x, y] = Zone.Solid;
                 }
 
-            var visited = new bool[w, h];
+            var visited = new int[w, h];
+            int stamp = 0;
+            var rim = new HashSet<Cell>();
+            // Trace only the outer edge, starting at the pocket's leftmost
+            // square with the wall on our left. A detached ring can win its
+            // own interior, but cannot vote in the surrounding pocket.
+            void TraceRim(Cell start)
+            {
+                rim.Clear();
+                var p = start;
+                var west = new Cell(-1, 0);
+                var left = west;
+                do
+                {
+                    var wall = p + left;
+                    rim.Add(wall);
+                    var step = new Cell(-left.y, left.x);
+                    var corner = wall + step;
+                    var ahead = p + step;
+                    // At a diagonal pinch stay with the same wall, but only
+                    // if the diagonal square really belongs to this pocket.
+                    if (visited[corner.x, corner.y] == stamp)
+                    {
+                        p = corner;
+                        left = new Cell(left.y, -left.x);
+                    }
+                    else if (visited[ahead.x, ahead.y] == stamp) p = ahead;
+                    else left = step;
+                }
+                while (!p.Equals(start) || !left.Equals(west));
+            }
+
             var region = new List<Cell>();
             var boundary = new HashSet<Cell>();
             var votes = new int[players + (Plagued > 0 ? 1 : 0)];
@@ -104,12 +137,12 @@ namespace Strategio
                 for (int y = 0; y < h; y++)
                 {
                     Zone kind = zone[x, y];
-                    if ((kind != Zone.Pocket && kind != Zone.Solid) || visited[x, y]) continue;
+                    if ((kind != Zone.Pocket && kind != Zone.Solid) || visited[x, y] != 0) continue;
                     region.Clear();
                     boundary.Clear();
                     Array.Clear(votes, 0, votes.Length);
                     queue.Enqueue(new Cell(x, y));
-                    visited[x, y] = true;
+                    visited[x, y] = ++stamp;
                     while (queue.Count > 0)
                     {
                         var p = queue.Dequeue();
@@ -118,18 +151,24 @@ namespace Strategio
                         {
                             var q = p + d;
                             if (!q.Inside(w, h)) continue;
-                            if (zone[q.x, q.y] == kind)
+                            // Buried cells connect only within the same physical
+                            // piece. Without IDs, judge each cell individually.
+                            if (zone[q.x, q.y] == kind && (kind == Zone.Pocket ||
+                                (pieceIds != null && pieceIds[x, y] != 0 && pieceIds[x, y] == pieceIds[q.x, q.y] &&
+                                seats[x, y] == seats[q.x, q.y])))
                             {
-                                if (visited[q.x, q.y]) continue;
-                                visited[q.x, q.y] = true;
+                                if (visited[q.x, q.y] != 0) continue;
+                                visited[q.x, q.y] = stamp;
                                 queue.Enqueue(q);
                             }
-                            else if (zone[q.x, q.y] == Zone.Wall && boundary.Add(q))
-                            {
-                                int voter = seats[q.x, q.y];
-                                votes[voter == Plague.Black ? players : voter]++;
-                            }
+                            else if (Occupied[q.x, q.y]) boundary.Add(q);
                         }
+                    }
+                    if (kind == Zone.Pocket) TraceRim(region[0]);
+                    foreach (var p in kind == Zone.Pocket ? rim : boundary)
+                    {
+                        int voter = seats[p.x, p.y];
+                        votes[voter == Plague.Black ? players : voter]++;
                     }
                     int best = 0;
                     foreach (int count in votes) best = Math.Max(best, count);

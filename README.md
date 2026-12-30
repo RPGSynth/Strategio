@@ -26,7 +26,7 @@ The deal limits the total number of tiles to the board area. If no shape from yo
 
 ## The Plague
 
-**The Plague moves first** on every scheduled turn, including the first turn and any turns that players skip. It tries to place one black shape of **one to three tiles**. It draws whole shapes from the pooled starting trays with replacement. Players keep their own shapes. No further draw occurs after the final turn.
+**The Plague moves first** on every scheduled turn, including the first turn and any turns that players skip. It tries to place one black shape of **one to three tiles**. Each draw first picks among the eligible sizes with equal odds, then picks a whole shape of that size from the pooled starting trays with replacement. Extra copies of one size no longer make it more likely. Players keep their own shapes. No further draw occurs after the final turn.
 
 The first piece can land anywhere. While any black piece survives, every new shape must share an edge with a black square. A blocked draw tries smaller shapes. Seal all open edges and the Plague must wait for a gap. Destroy its **last** piece and it can land anywhere again at the start of the next turn. Each black shape is a separate target. Click the black counter for the rules. A silver outline marks new growth.
 
@@ -38,25 +38,25 @@ The first piece can land anywhere. While any black piece survives, every new sha
 
 ### Board size and balance
 
-At the minimum size, four rounds give each player 12 tiles. Allowing another 12 for opposing draws leaves eight squares per player for paths and pockets. Automatic length gives players roughly 36% board coverage before tactics. The Plague’s coverage depends on the eligible shapes, available space and attacks. Custom rounds range from four to the board area divided by six times the player count, rounded down. The game reserves space for every unspent player tile and at least one black square per remaining turn.
+In a four-round Plague game each player gets shapes of sizes **1, 3, 3 and 5** in random order. That keeps the 12-tile total and allows three-tile outbreaks. Classic deals are unchanged. At 32 squares per player, allowing another 12 for opposing draws leaves eight squares per player for paths and pockets. Automatic length gives players roughly 36% board coverage before tactics. The Plague’s coverage depends on the eligible shapes, available space and attacks. Custom rounds range from four to the board area divided by six times the player count, rounded down. The game reserves space for every unspent player tile and at least one black square per remaining turn.
 
 The Plague still places at most one shape per turn. It sometimes samples extra shapes from the starting decks and keeps the smallest. The odds account for match length, crowding and player count. They never depend on the score.
 
 **When both sides exceed 10 squares**, the Plague favours smaller shapes as the shorter side grows, up to 20 squares across. If a siege removes at least two rival player tiles, the next two draws favour smaller shapes even more. Breaking a shield or removing a single tile does not trigger this effect. Consecutive effects never stack.
 
-The [historical balance study](Docs/Plague-balance.md) covers earlier versions of the phone AI and the wide-board adjustment.
+See the [matched 4.3 comparisons](Docs/Deal-comparison.md) for the effect of changing one round or one row. The [historical balance study](Docs/Plague-balance.md) covers earlier versions of the phone AI and the wide-board adjustment.
 
 ## Tactics
 
 For both siege and fortification, the selected shape must fit on empty squares and share an edge with the target. Each skipped turn still starts with a Plague draw and costs no additional shape.
 
-- **Siege** removes an unshielded rival or black shape of equal or smaller size. Your attacking shape stays on the board. Skip your next turn. After losing a piece, a player is protected until the round ends and they have taken another playable turn. The Plague gets no such immunity.
+- **Siege** removes an unshielded rival or black shape of equal or smaller size. Your attacking shape stays on the board. Skip your next turn. After losing a piece, you are safe from further attacks until you act or one full rotation passes, whichever comes first. A rotation counts one scheduled turn per player, including skips. The Plague gets no such immunity.
 - **Fortify** sacrifices the selected shape beside one of your pieces or a black piece. The sacrificed shape disappears. Skip your next turn. Only the chosen piece gains a shield. It lasts until removed, and shields cannot stack.
 - **Attack a shield** with an equal or larger shape. Keep your attacking piece in either case. **Break** removes just the shield and costs one future turn. The target survives and its owner gains no immunity. **Remove piece** (called **Pierce shield** on the phone) removes both shield and target and costs two future turns. You must have both turns left to choose it.
 - A siege, shield break or fortification in the penultimate round costs your final turn. A piercing attack needs two later rounds. In the final round you can only build, even against the Plague. Existing skips resolve automatically.
 - **Scout** spends a shape to see the territory map and scores. Other players can look away while the scout reviews the map. End scouting to hide it and hand over the board. During normal play the roster shows tile counts.
 - **Pass** discards your selected shape. Pass and Scout are unavailable in the final round.
-- **Request undo** asks for approval on the shared device. It restores the position just before the last action, including its opening Plague draw, and reverses any automatic skips and later growth. The replacement move is final, even if you pick a different action. Scouting and finished results are final. Approval uses the honour system.
+- **Request undo** asks a different player to approve the correction on the shared device. The incoming player approves unless the same player moves again, in which case approval passes to the next seat in the roster. It restores the position just before the last action, including its opening Plague draw, and reverses any automatic skips and later growth. The replacement move is final, even if you pick a different action. Scouting and finished results are final. Approval uses the honour system.
 
 ![Choosing whether to break a shield or destroy the protected piece](Docs/Siege.png)
 
@@ -64,9 +64,11 @@ For both siege and fortification, the selected shape must fit on empty squares a
 
 **Intact walls separate territories.** Follow empty squares up, down, left and right. If you can reach the board edge, the space is open. Otherwise, those connected squares form a pocket. Diagonal gaps never join pockets. A shield protects a piece from an ordinary attack. Walls separate pockets with or without a shield.
 
-Each distinct tile along the pocket’s edge casts one vote for its owner. A tile touching several sides of the same pocket votes once. A divider can vote in both pockets. The player or Plague with the most votes claims the empty squares. **Tied leaders split them equally.** A breach that connects two pockets triggers a single vote over their new boundary.
+**Only the outer wall votes.** Each distinct tile on that wall casts one vote for its owner. A tile touching several sides of the same pocket votes once. A divider can vote in both pockets. The player or Plague with the most votes claims the empty squares. **Tied leaders split them equally.** A breach that connects two pockets triggers a single vote over their new boundary.
 
-Each tile can score at most one point. Exposed tiles score automatically. An enclosed wall tile scores if its owner leads or ties in at least one pocket it borders. A group of tiles buried inside a solid block has its own vote among the immediately surrounding tiles. Only the leaders keep their own buried tiles. Black tiles always score for the Plague. Stars mark claimed spaces, stripes show splits and crosses mark trapped tiles worth zero.
+A detached piece blocks the squares it occupies but cannot take the rest of the pocket. Touching a wall diagonally does not join it. A detached ring can win the space inside the ring without voting on the surrounding pocket.
+
+Each tile can score at most one point. Exposed tiles score automatically. An enclosed tile bordering an empty pocket scores if its owner leads or ties in at least one pocket it borders. Fully buried tiles are judged separately for each piece. Only buried squares joined by an edge on the same piece form a group. Each distinct tile immediately around the group votes once, even if it is also buried. The group scores if its owner leads or ties. Black tiles always score for the Plague. Stars mark claimed spaces, stripes show splits and crosses mark trapped tiles worth zero.
 
 Fractions count exactly for ranking, with up to two decimals shown on screen. When the Plague is active, the collective score must first exceed its full score.
 

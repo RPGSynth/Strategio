@@ -62,7 +62,7 @@ namespace Strategio
             ClientSize = new Size(wide, wide * 9 / 16);
             MinimumSize = new Size(880, 535);
             renderer = new Renderer(Handle);
-            table = new Table(renderer.Canvas);
+            table = new Table(renderer.Canvas) { DoubleClickSeconds = SystemInformation.DoubleClickTime * .001f };
             if (check) return;
             table.SaveSettings = Persist;
             table.ToggleFullscreen = Switch;

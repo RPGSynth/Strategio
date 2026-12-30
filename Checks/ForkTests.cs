@@ -67,9 +67,9 @@ static partial class Tests
         Check(counter.Siege(ally, strike) && !counter.Fortified(2) && !counter.Protected(1) &&
             counter.PieceId[7, 8] == 2 && defense.Fortified(2), "Breaking a shield stays local to the fork");
         var pierce = defense.Fork();
-        Check(pierce.Siege(ally, strike, pierce: true) && pierce.Protected(1) && pierce.TileCount(1) == 0 &&
+        Check(pierce.Siege(ally, strike, pierce: true) && !pierce.Protected(1) && pierce.TileCount(1) == 0 &&
             pierce.LastSkipped.SequenceEqual(new[] { 0, 1 }) && pierce.SkipCount(0) == 1 && defense.Fortified(2),
-            "A pierce spends the first skip immediately and leaves the second pending in this fork");
+            "Two skipped slots exhaust immunity, leaving the attacker one skip in this fork");
         var restore = pierce.Fork();
         Check(restore.Undo(restore.Approver) && restore.Fortified(2) && SamePosition(defense, restore, lockUndo: true),
             "Undo restores shield, hit immunity, pending skips and prior outbreaks");

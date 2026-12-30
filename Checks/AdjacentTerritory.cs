@@ -58,14 +58,7 @@ static partial class Tests
                 m.Fortified(id) == shield, "Undo reopens only the newly closed pocket");
         }
 
-        static Territory Pockets(params string[] board)
-        {
-            var cells = new int[board[0].Length, board.Length];
-            for (int y = 0; y < board.Length; y++)
-                for (int x = 0; x < board[y].Length; x++)
-                    cells[x, y] = board[y][x] == '#' ? Plague.Black : "AB".IndexOf(board[y][x]);
-            return new Territory(cells, 2);
-        }
+        static Territory Pockets(params string[] board) => new Territory(ScoringBoard(board), 2);
 
         var thin = Pockets(".ABB.", "A.A.B", ".ABB.", ".....");
         Check(thin.Owner[1, 1] == 0 && thin.Owner[3, 1] == 1 && thin.Owner[2, 1] == 0 &&
@@ -93,5 +86,114 @@ static partial class Tests
         Check(plague.SharedBy[1, 1] == 5 && plague.SharedBy[3, 1] == 6 && plague.Owner[2, 1] == Plague.Black &&
             plague.Plagued == 5 && plague.PlagueScore == 6 * Unit && plague.Scores.All(n => n == 5 * Unit / 2),
             "A black divider votes in both pockets, splits each with a different player and scores its tile only once");
+        InteriorIslands();
+        BuriedPieces();
+    }
+
+    static int[,] ScoringBoard(params string[] rows)
+    {
+        var cells = new int[rows[0].Length, rows.Length];
+        for (int y = 0; y < rows.Length; y++)
+            for (int x = 0; x < rows[y].Length; x++)
+                cells[x, y] = rows[y][x] == '#' ? Plague.Black : "AB".IndexOf(rows[y][x]);
+        return cells;
+    }
+
+    static int[,] SingleTileIds(int[,] board)
+    {
+        int w = board.GetLength(0), h = board.GetLength(1);
+        var ids = new int[w, h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                if (board[x, y] != -1) ids[x, y] = (1 + y * w + x) * (board[x, y] == Plague.Black ? -1 : 1);
+        return ids;
+    }
+
+    static void InteriorIslands()
+    {
+        // The 17–15 wall from the 20×20 match. The last L-shaped build
+        // used to turn all 61 remaining empty squares over to B.
+        var board = ScoringBoard(
+            ".AAAAAAAA.", "B........B", "B........B", "B........B", "B........B",
+            "B........B", "B........B", "B........B", "A........B", ".AAAAAAAA.");
+        var wall = new Territory(board, 2);
+        Check(wall.Scores.SequenceEqual(new[] { 81 * Unit, 15 * Unit }), "The 17–15 wall claims all 64 empty squares");
+        board[4, 5] = board[5, 4] = board[5, 5] = 1;
+        var ids = SingleTileIds(board);
+        ids[4, 5] = ids[5, 4] = ids[5, 5];
+        var inside = new Territory(board, 2, pieceIds: ids);
+        Check(inside.Scores.SequenceEqual(new[] { 78 * Unit, 15 * Unit }),
+            "An isolated three-tile build denies three points without changing the boundary vote");
+        for (int y = 1; y <= 8; y++)
+            for (int x = 1; x <= 8; x++)
+                Check(inside.Enclosed[x, y] && inside.SharedBy[x, y] == 0 &&
+                    inside.Owner[x, y] == (board[x, y] == -1 ? 0 : -1), "Only the isolated rival tiles are neutral");
+        board[4, 5] = board[5, 4] = board[5, 5] = 0;
+        var friendly = new Territory(board, 2, pieceIds: ids);
+        Check(friendly.Scores.SequenceEqual(wall.Scores) && friendly.Owner[4, 5] == 0,
+            "An isolated friendly build still scores when its owner leads the pocket");
+
+        var diagonal = ScoringBoard(".AAAAA.", "B.....B", "B.B...B", "B..B..B", "B.....B", "A.....B", ".AAAAA.");
+        Check(new Territory(diagonal, 2).Scores.SequenceEqual(new[] { 34 * Unit, 9 * Unit }),
+            "Detached diagonal tiles cannot tip an 11–9 vote");
+        diagonal[1, 1] = 1;
+        Check(new Territory(diagonal, 2).Scores.SequenceEqual(new[] { 33 * Unit, 9 * Unit }),
+            "Only the first tile is joined to the wall. Diagonal contact alone cannot extend the vote");
+        diagonal[2, 1] = diagonal[3, 2] = 1;
+        Check(new Territory(diagonal, 2).Scores.SequenceEqual(new[] { 11 * Unit, 34 * Unit }),
+            "A continuous edge connection to the wall lets the chain vote");
+
+        var nested = ScoringBoard(".AAAAA.", "B.....B", "B..B..B", "B.B.B.B", "B..B..B", "A.....B", ".AAAAA.");
+        var ring = new Territory(nested, 2);
+        Check(ring.Owner[3, 3] == 1 && ring.Owner[1, 1] == 0 && ring.Scores.SequenceEqual(new[] { 31 * Unit, 14 * Unit }),
+            "A detached inner ring claims its centre without voting on the surrounding pocket");
+    }
+
+    static void BuriedPieces()
+    {
+        var board = ScoringBoard(".AB.", "AAAB", ".AB.");
+        var ids = SingleTileIds(board);
+        foreach (var map in new[] { new Territory(board, 2), new Territory(board, 2, pieceIds: ids) })
+            Check(map.Owner[1, 1] == 0 && map.Owner[2, 1] == -1 &&
+                map.Scores.SequenceEqual(new[] { 4 * Unit, 3 * Unit }),
+                "Adjacent buried tiles of the same colour vote independently without a shared piece ID");
+        ids[2, 1] = ids[1, 1];
+        var domino = new Territory(board, 2, pieceIds: ids);
+        Check(domino.Owner[1, 1] == 0 && domino.Owner[2, 1] == 0 && domino.Scores.SequenceEqual(new[] { 5 * Unit, 3 * Unit }),
+            "A buried domino keeps both tiles on a 3–3 vote around its perimeter");
+
+        board = ScoringBoard(".AB.", "BAAB", "BAA.", ".A..");
+        ids = SingleTileIds(board);
+        ids[1, 2] = ids[2, 1] = ids[1, 1];
+        var elbow = new Territory(board, 2, pieceIds: ids);
+        Check(elbow.Scores.SequenceEqual(new[] { 3 * Unit, 4 * Unit }) && elbow.Owner[2, 2] == 0,
+            "A tile touching two sides of a buried L casts one vote, so its owner loses 3–4");
+
+        board = ScoringBoard(".A.B.", "AAAAB", ".A.B.");
+        ids = SingleTileIds(board);
+        ids[2, 1] = ids[3, 1] = ids[1, 1];
+        var bridge = new Territory(board, 2, pieceIds: ids);
+        Check(bridge.Owner[1, 1] == 0 && bridge.Owner[2, 1] == 0 && bridge.Owner[3, 1] == -1,
+            "An exposed middle tile cannot join the two buried ends of a single shape");
+
+        // Check that Match passes the real piece IDs to the evaluator.
+        // The middle domino needs the tie on its whole perimeter to score.
+        var m = new Match(new Rules { Width = 8, Height = 8, Players = 2, PlagueEnabled = false }, 1);
+        void Line(int size, int x, int y, bool vertical = false)
+        {
+            Pick(m, size);
+            if ((vertical ? m.Hand.Height : m.Hand.Width) != size) m.Rotate(true);
+            Check(m.Place(new Cell(x, y)), "Build the buried domino and surrounding walls");
+        }
+        Line(2, 1, 1);
+        Line(3, 3, 0, true);
+        Line(1, 2, 0);
+        Line(3, 0, 0, true);
+        Line(1, 1, 0);
+        Line(1, 2, 2);
+        Check(m.Pass(), "Leave the last wall tile for A");
+        Line(1, 1, 2);
+        Check(m.PieceId[1, 1] == m.PieceId[2, 1] && m.Map.Owner[2, 1] == 0 &&
+            m.Map.Scores.SequenceEqual(new[] { 7 * Unit, 5 * Unit }), "Live matches preserve the buried domino vote");
     }
 }

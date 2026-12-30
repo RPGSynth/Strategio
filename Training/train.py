@@ -18,8 +18,8 @@ from arena import Arena, WORKER, row_bytes, sample_board
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-# Re-evaluate champions under independent territory scoring for each pocket.
-EVAL_RULES = 6
+# Re-evaluate champions under the revised wall, siege and Plague draw rules.
+EVAL_RULES = 7
 
 
 def arguments():

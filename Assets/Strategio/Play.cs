@@ -36,6 +36,7 @@ namespace Strategio
 
         void Next()
         {
+            GuardTransition();
             territory = false;
             ClearTactic();
             placedAt = c.Time;

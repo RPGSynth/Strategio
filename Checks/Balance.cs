@@ -31,9 +31,9 @@ static class Balance
                 var cell = new Cell(pos % size, pos / size);
                 if (!m.CanPlace(cell)) continue;
                 inspected++;
-                var board = (int[,])m.Board.Clone();
-                foreach (var off in m.Footprint.Cells) board[cell.x + off.x, cell.y + off.y] = seat;
-                long lead = Lead(new Territory(board, players));
+                var placement = m.Fork();
+                if (!placement.Place(cell)) throw new Exception("Invalid simulated placement");
+                long lead = Lead(placement.Map);
                 if (lead > best) { best = lead; anchor = cell; siege = false; }
                 seen.Clear();
                 foreach (var off in m.Footprint.Cells)

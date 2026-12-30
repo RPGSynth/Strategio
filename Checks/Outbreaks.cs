@@ -5,6 +5,58 @@ using Strategio;
 
 static partial class Tests
 {
+    static void DrawSizeBalance()
+    {
+        int[] FourRoundSizes(bool plague) =>
+            new Match(new Rules { Width = 8, Height = 8, Players = 2, Rounds = 4, PlagueEnabled = plague }, 71)
+                .Bag.Select(piece => piece.Cells.Length).OrderBy(size => size).ToArray();
+        Check(FourRoundSizes(false).SequenceEqual(new[] { 1, 2, 4, 5 }), "Four-round Classic tray unchanged");
+        Check(FourRoundSizes(true).SequenceEqual(new[] { 1, 3, 3, 5 }), "Twelve player tiles and a three-tile outbreak in four rounds");
+
+        var rules = new Rules { Width = 10, Height = 10, Players = 2 };
+        var six = new Match(rules, 42);
+        var seven = new Match(new Rules { Width = 10, Height = 10, Players = 2, Rounds = 7 }, 42);
+        // Hold the board and redraw odds constant. The extra three in a
+        // six-round deal and the extra one in seven rounds must not skew size.
+        var a = new Plague(six.Bag, 42, rules);
+        var b = new Plague(seven.Bag, 42, rules);
+        Check(a.MeanSize == b.MeanSize && a.SiegeMeanSize == b.SiegeMeanSize,
+            "Partial final sets do not change the projected draw size");
+
+        var one = new Shape(new[] { Cell.zero });
+        var two = new Shape(new[] { Cell.zero, new Cell(1, 0) });
+        var line = new Shape(new[] { Cell.zero, new Cell(1, 0), new Cell(2, 0) });
+        var bend = new Shape(new[] { Cell.zero, new Cell(1, 0), new Cell(0, 1) });
+        var skew = new Plague(new[] { one, two, line, bend, bend }, 73, rules);
+        var sparse = new Plague(new[] { one, line, bend }, 73, rules);
+        var board = new int[10, 10];
+        for (int x = 0; x < 10; x++)
+            for (int y = 0; y < 10; y++) board[x, y] = -1;
+        board[5, 5] = Plague.Black;
+        int threes = 0, lines = 0, tiles = 0, sparseTiles = 0;
+        const int trials = 4096;
+        for (int turn = 1; turn <= trials; turn++)
+        {
+            var draw = skew.Draw(board, turn, 1, 99, out _);
+            tiles += draw.Length;
+            if (draw.Length == 3)
+            {
+                threes++;
+                var shape = new Shape(draw);
+                if (shape.Width == 3 || shape.Height == 3) lines++;
+            }
+            int size = sparse.Draw(board, turn, 1, 99, out _).Length;
+            Check(size == 1 || size == 3, "Missing sizes cannot be drawn");
+            sparseTiles += size;
+        }
+        Check(Math.Abs((double)tiles / trials - a.MeanSize) < .06 &&
+            Math.Abs((double)sparseTiles / trials - sparse.MeanSize) < .06,
+            "Open-board sizes match equal-size sampling, including a deck without dominoes");
+        Check(threes > 0 && Math.Abs((double)lines / threes - 1.0 / 3) < .06,
+            "Each original piece in the chosen size has equal odds, including duplicate shapes");
+        Check(sparse.Draw(board, 1, 1, 2, out _).Length == 1, "Size cap skips missing bins");
+    }
+
     static void GrowthScaling()
     {
         // Same deck, area and total turns isolate the effect of the shorter side.
@@ -106,7 +158,9 @@ static partial class Tests
         Check(guarded.Siege(neighbor, Beside(guarded, neighbor)) && !guarded.Fortified(2) && guarded.Filled == 8 &&
             !guarded.SmallerNextDraw && !guarded.Protected(1), "Breaking a shield gives no relief or immunity");
         Check(pierced.Siege(neighbor, Beside(pierced, neighbor), pierce: true) && pierced.Filled == 6 &&
-            pierced.Protected(1) && pierced.SkipCount(0) == 1, "Piercing the domino counts as an actual hit");
+            pierced.TileCount(1) == 0 && pierced.SkipCount(0) == 1, "Piercing the domino counts as an actual hit");
+        Check(pierced.LastSkipped.SequenceEqual(new[] { 0, 1 }) && !pierced.Protected(1),
+            "The two skipped slots exhaust the victim's one cycle of protection");
         CheckDraw(pierced, true);
         CheckDraw(guarded, false);
         var small = Prepare(side: 10);
@@ -217,13 +271,13 @@ static partial class Tests
             "Undo restores the previous pending action and clears all three outbreaks");
 
         var guards = new Match(new Rules { Width = 20, Height = 20, Players = 2, Rounds = 4 }, 9);
-        foreach (int cost in new[] { 1, 1, 2, 2, 4 })
+        foreach (int cost in new[] { 1, 1, 3, 3, 3 })
         {
             Pick(guards, cost);
             Check(guards.Pass(), "Keep a five-tile shape for the final round");
         }
         var black = guards.LastBlack[0];
-        Pick(guards, 4);
+        Pick(guards, 3);
         Check(guards.Fortify(black, Beside(guards, black)) && guards.LastSkipped.SequenceEqual(new[] { 1 }) &&
             guards.FinalRound && guards.Seat == 0, "A penultimate Plague reinforcement skips its owner's final turn");
         CheckFinalTarget(guards, black);
@@ -237,9 +291,9 @@ static partial class Tests
         Check(late.Pass(), "Opening pass");
         Pick(late, 1);
         Check(late.Place(Cell.zero) && late.Pass(), "Place an unshielded target");
-        Pick(late, 4);
+        Pick(late, 3);
         Check(late.Pass() && late.Seat == 0 && late.Turn == 4, "Reach the penultimate round");
-        Pick(late, 2);
+        Pick(late, 3);
         Check(late.Siege(Cell.zero, Beside(late, Cell.zero)) && late.Pass() && late.SkipsNext(0),
             "An attack can forfeit the last slot of the match");
         int before = late.Map.Plagued;
@@ -251,6 +305,7 @@ static partial class Tests
 
     static void Outbreaks()
     {
+        DrawSizeBalance();
         GrowthScaling();
         SiegeResponses();
         PlagueTactics();
@@ -274,7 +329,7 @@ static partial class Tests
         var rules = new Rules { Width = 8, Height = 8, Players = 2 };
         // These final positions would be victories for the players if the
         // engine compared them against the number of black tiles alone.
-        foreach (var (seed, team, plague, tiles) in new[] { (78, 12.5m, 12.5m, 12), (235, 13.5m, 15.5m, 13) })
+        foreach (var (seed, team, plague, tiles) in new[] { (13, 15.5m, 15.5m, 14), (194, 18.5m, 20.5m, 16) })
         {
             var match = new Match(rules, seed);
             while (!match.Finished)

@@ -1,6 +1,6 @@
 # Plague balance in Strategio 4.0
 
-> These results predate Strategio 4.1. The current [rules](../README.md#the-plague) change the timing and location of Plague growth, the cost of fortification and the choices against shields. Strategio 4.2 also scores adjacent pockets independently. The percentages below apply to the older rules and checkpoints.
+> These results predate Strategio 4.1. The current [rules](../README.md#the-plague) change the timing and location of Plague growth, the cost of fortification and the choices against shields. Strategio 4.2 also separated adjacent pockets. Version 4.3 changed wall votes, buried scoring, hit immunity and how the Plague chooses a size. The percentages below apply to the older rules and checkpoints.
 
 Each scheduled turn gives the Plague a chance to place one black shape of up to three tiles. It scores its black squares and can also win empty territory. A siege or shield places a shape and costs the player's next turn. Losing that turn often leaves the players unable to beat the Plague, even when the attack helps one of them lead the other.
 

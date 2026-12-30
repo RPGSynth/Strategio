@@ -94,13 +94,15 @@ public class ScoringManager : MonoBehaviour
         int n = grid.settings.N;
         int playerCount = Mathf.Max(1, players.Count);
         var seats = new int[n,n];
+        var ids = new int[n,n];
         for (int x=0; x<n; x++)
             for (int y=0; y<n; y++)
             {
                 int id = state.GetPieceIdAtCell(new Vector2Int(x,y));
+                ids[x,y] = id;
                 seats[x,y] = state.TryGetOwner(id, out int owner) ? Mathf.Clamp(owner,0,playerCount-1) : -1;
             }
-        var map = new Strategio.Territory(seats,playerCount,shareTies:false);
+        var map = new Strategio.Territory(seats,playerCount,shareTies:false,pieceIds:ids);
         result.playerScores = System.Array.ConvertAll(map.Scores, p => (int)(p / Strategio.Territory.Unit));
         result.cellOwner = map.Owner;
         result.enclosedMask = map.Enclosed;

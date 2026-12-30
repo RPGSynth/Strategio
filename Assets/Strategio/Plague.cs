@@ -11,7 +11,7 @@ namespace Strategio
         public const int Black = -2;
         public const int MaxSize = 3;
         public enum Growth { None, Seed, Spread, Contained }
-        readonly Shape[] pool;
+        readonly (int Size, Shape[] Pieces)[] bySize;
         readonly int seed;
         readonly double extraDraws, siegeDraws;
         internal double MeanSize { get; }
@@ -21,9 +21,13 @@ namespace Strategio
 
         public Plague(IEnumerable<Shape> deck, int matchSeed, Rules setup)
         {
-            // Sample whole eligible pieces, preserving the original deal's frequencies.
-            pool = deck.Where(piece => piece.Cells.Length <= MaxSize).ToArray();
-            if (pool.Length == 0) throw new ArgumentException("Plague needs at least one shape of up to three tiles.", nameof(deck));
+            // A partial final set can double the number of copies of one size.
+            // Give each available size one chance, then sample a whole piece
+            // from that size, including duplicate shapes in the starting trays.
+            bySize = deck.Where(piece => piece.Cells.Length <= MaxSize)
+                .GroupBy(piece => piece.Cells.Length).OrderBy(group => group.Key)
+                .Select(group => (group.Key, group.ToArray())).ToArray();
+            if (bySize.Length == 0) throw new ArgumentException("Plague needs at least one shape of up to three tiles.", nameof(deck));
             seed = matchSeed;
             // Many opponents can lose interior tiles to a rival boundary.
             // Longer games also average away the natural swing of the draw.
@@ -65,10 +69,10 @@ namespace Strategio
             for (int size = 1; size <= MaxSize; size++)
             {
                 int count = 0;
-                foreach (var piece in pool)
-                    if (piece.Cells.Length >= size) count++;
+                foreach (var bin in bySize)
+                    if (bin.Size >= size) count++;
                 if (count == 0) break;
-                double p = (double)count / pool.Length;
+                double p = (double)count / bySize.Length;
                 mean += Math.Pow(p, draws) * (1 - fraction + fraction * p);
             }
             return mean;
@@ -80,7 +84,7 @@ namespace Strategio
 
         Plague(Plague source, int matchSeed)
         {
-            pool = source.pool;
+            bySize = source.bySize;
             seed = matchSeed;
             extraDraws = source.extraDraws;
             siegeDraws = source.siegeDraws;
@@ -154,27 +158,19 @@ namespace Strategio
             // Sample with replacement. A blocked draw retries smaller whole
             // shapes from the same decks, down to a single tile.
             double redraws = extraDraws + (afterSiege ? siegeDraws : 0);
-            while (capacity > 0 && candidates.Count > 0)
+            int available = bySize.Length;
+            while (available > 0 && bySize[available - 1].Size > capacity) available--;
+            while (available > 0 && candidates.Count > 0)
             {
-                Shape pick = pool[rng.Next(pool.Length)];
+                int pick = rng.Next(available);
                 // Each extra draw keeps the smaller piece. An expected
                 // 1.2 extra draws means one plus a 20% chance of another.
                 for (double chance = redraws; chance > 0 && rng.NextDouble() < chance; chance--)
-                {
-                    var second = pool[rng.Next(pool.Length)];
-                    if (second.Cells.Length < pick.Cells.Length) pick = second;
-                }
-                if (pick.Cells.Length > capacity)
-                {
-                    int eligible = 0;
-                    pick = null;
-                    foreach (var shape in pool)
-                        if (shape.Cells.Length <= capacity && rng.Next(++eligible) == 0) pick = shape;
-                    if (pick == null) break;
-                }
-                var growth = Find(board, pick, rng);
+                    pick = Math.Min(pick, rng.Next(available));
+                var pieces = bySize[pick].Pieces;
+                var growth = Find(board, pieces[rng.Next(pieces.Length)], rng);
                 if (growth.Length > 0) return growth;
-                capacity = pick.Cells.Length - 1;
+                available = pick;
             }
             mode = Growth.Contained;
             return Array.Empty<Cell>();

@@ -108,7 +108,8 @@ static partial class Tests
             m.Filled == 1 && m.TileCount(1) == 1 && m.Protected(0), "Siege places the selected shape and removes the target");
         Check(m.Turn == 3 && m.LastActionTurn == 2 && m.Seat == 0 && m.LastSkipped.SequenceEqual(new[] { 1 }) &&
             !m.SkipsNext(1) && m.Tray(1).Count == 24, "Back-to-back turn skipped without spending a second shape");
-        Check(!m.Undo() && !m.Undo(m.Seat) && m.Undo(m.Approver) && !m.Undo(m.Approver), "One approved undo");
+        Check(!m.Undo() && m.Approver != m.LastActor && !m.Undo(m.LastActor) && m.Undo(m.Approver) &&
+            !m.Undo(m.Approver), "One approved undo");
         Check(m.Turn == 1 && m.Filled == 1 && !m.Protected(0) && m.TileCount(0) == 1 && m.TileCount(1) == 0 &&
             m.Bag.Count == 25 && !m.SkipsNext(1) && !m.LastSkipped.Any(), "Undo includes automatic skips and restores the victim");
         var replay = m.Fork();
@@ -493,7 +494,7 @@ static partial class Tests
             Check(m.Turn == 3 && m.Filled == 2 && m.Fortified(2), "Cancelling a shield attack changes nothing");
             Tap(811, 465); Tap(pierce ? 975 : 625, 520);
             Check(m.Turn == 6 && m.Filled == (pierce ? 2 : 3) && !m.Fortified(2) &&
-                m.Protected(1 - m.LastActor) == pierce && m.SkipCount(m.LastActor) == (pierce ? 1 : 0) &&
+                !m.Protected(1 - m.LastActor) && m.SkipCount(m.LastActor) == (pierce ? 1 : 0) &&
                 m.LastSkipped.Count == 2, "Shield dialog commits only the chosen attack");
         }
         app = new Table(canvas) { Seed = 312 };
@@ -509,9 +510,11 @@ static partial class Tests
 
     static void Main(string[] args)
     {
+        if (args.Contains("--deals")) { PlagueSimulation.CompareDeals(); return; }
         if (args.Contains("--plague")) { PlagueSimulation.Run(args.Contains("--holdout"), args.Contains("--longest")); return; }
         if (args.Contains("--balance")) { Balance.Run(args.Contains("--compare"), args.Contains("--holdout")); return; }
-        Score(); BlackTerritory(); AdjacentTerritory(); Combat(); Exploits(); Rounds(); Outbreaks(); Forks(); UI();
+        Score(); BlackTerritory(); AdjacentTerritory(); Combat(); Immunity(); Exploits();
+        Rounds(); Outbreaks(); Forks(); UI(); DesktopGuards();
         Console.WriteLine($"{checks:N0} assertions passed, including 180 full matches, scoring fixtures and UI checks.");
     }
 }

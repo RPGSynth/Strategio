@@ -26,9 +26,11 @@ namespace Strategio
         public Action<int> Effect;
         public bool Sound = true;
         public bool Pointer { get; private set; }
+        public float DoubleClickSeconds = .5f;
         public int? Seed;
         InputFrame input;
-        Point mouse, previous;
+        Point mouse, previous, transitionClick;
+        float ignoreRepeatUntil;
         Dialog dialog, returnTo;
         bool interactive, used;
         int editing = -1;
@@ -42,6 +44,16 @@ namespace Strategio
             input = keys;
             previous = mouse;
             mouse = c.FromPixels(keys.X, keys.Y);
+            // A second mouse-down may land on a different control, or even
+            // another player's board. Normal repeated clicks still work on
+            // steppers, rotate, zoom, etc. A distinct input ends the guard.
+            if (keys.Click && seconds < ignoreRepeatUntil && (mouse - transitionClick).Length <= 7)
+            {
+                keys.Click = false;
+                ignoreRepeatUntil = seconds + DoubleClickSeconds;
+            }
+            else if (keys.Click || keys.RightClick || keys.Key != "" || keys.Wheel != 0)
+                ignoreRepeatUntil = 0;
             Pointer = false; used = false;
             c.Backdrop(Game == null ? .69f : .46f);
             interactive = dialog == Dialog.None;
@@ -69,8 +81,15 @@ namespace Strategio
             SoundAt(0);
             return true;
         }
+        void GuardTransition()
+        {
+            if (!input.Click) return;
+            transitionClick = mouse;
+            ignoreRepeatUntil = c.Time + DoubleClickSeconds;
+        }
         void Open(Dialog next)
         {
+            GuardTransition();
             FinishEditing();
             dialog = next;
             used = true;
