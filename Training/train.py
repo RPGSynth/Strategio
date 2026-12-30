@@ -19,7 +19,7 @@ from network import Network, Inference
 import monitor
 
 # Ratings from before the Plague rebalance are not comparable.
-EVAL_RULES = 2
+EVAL_RULES = 3
 
 
 def arguments():
@@ -174,7 +174,7 @@ def resume_champion(a, inference, metrics):
     if not path.is_file() or a.actors < 2:
         return
     incumbent = torch.load(path, map_location="cpu", weights_only=True)
-    if incumbent["version"] != 1:
+    if incumbent["version"] != 2:
         raise ValueError("Incompatible champion checkpoint")
     step = incumbent["counts"]["step"]
     scores = incumbent["metrics"]
@@ -216,8 +216,8 @@ def train(a):
     metrics = {}
     if a.resume or a.evaluate:
         saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
-        if saved["version"] != 1:
-            raise ValueError("Incompatible checkpoint version")
+        if saved["version"] != 2:
+            raise ValueError("This checkpoint predates placement-based tactics. Use a new --run directory.")
         model.load_state_dict(saved["model"])
         if not a.evaluate:
             opt.load_state_dict(saved["optimizer"])
@@ -267,7 +267,7 @@ def train(a):
     def save():
         nonlocal last_save
         tmp = checkpoint.with_suffix(".tmp")
-        torch.save(dict(version=1, model=model.state_dict(), optimizer=opt.state_dict(),
+        torch.save(dict(version=2, model=model.state_dict(), optimizer=opt.state_dict(),
                         counts=counts, metrics=metrics, elapsed=prior_time+time.perf_counter()-start,
                         config=params), tmp)
         replace(tmp, checkpoint)

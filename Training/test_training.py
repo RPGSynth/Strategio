@@ -22,7 +22,7 @@ class Tests(unittest.TestCase):
             net = Inference(model, a.actors, row_bytes(a), torch.device("cpu"), False)
             incumbent = Network(a.max_side, a.candidates)
             incumbent.policy[-1].bias.detach().fill_(1)
-            torch.save(dict(version=1, model=incumbent.state_dict(), optimizer={"step": 18},
+            torch.save(dict(version=2, model=incumbent.state_dict(), optimizer={"step": 18},
                             counts={"step": 20, "games": 101}, metrics={"eval_win": .95}), path)
             old = dict(best_eval=.95, best_step=20, eval_win=.8, eval_step=30, entropy=2.)
             result = dict(eval_win=.75, eval_rules=EVAL_RULES, eval_games=4)
@@ -72,16 +72,18 @@ class Tests(unittest.TestCase):
             for _ in range(20):
                 roots, pi, info = arena.turn(net)
                 np.testing.assert_allclose(pi.sum(1), 1)
-                moves = roots[:, 384:384 + 48*a.candidates].view(np.int16).reshape(a.actors, -1, 24)
+                moves = roots[:, 384:384 + 64*a.candidates].view(np.int16).reshape(a.actors, -1, 32)
                 self.assertTrue((pi[moves[:, :, 5] == 0] == 0).all())
                 for x, row in zip(roots, info):
                     s = sample_board(x, row, a)
                     modes.add(s["plague"])
                     shapes.add((s["width"], s["height"]))
                     self.assertEqual(s["board"].count(-2), s["black"])
+                    self.assertGreaterEqual(s["plagueScore"], s["black"] - 1e-5)
                     self.assertLess(s["turn"], s["total"])
                     g = x[:384].view(np.float32)
                     self.assertEqual(g[0], row[2])
+                    self.assertAlmostEqual(g[8] * (row[3]*row[4])**.5, s["plagueScore"], places=4)
                     self.assertAlmostEqual(g[10] * (row[3]*row[4])**.5, row[7+int(row[0])], places=4)
                 replay.append(roots, pi, info)
         self.assertEqual(modes, {False, True})

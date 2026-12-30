@@ -70,16 +70,13 @@ sealed class Node
         if (!training) return;
         int seat = State.Seat;
         float a = prediction[k + seat], b = prediction[k + 1 - seat];
-        float team = (float)State.Map.Combined / Territory.Unit - State.Map.Plagued;
+        float team = (float)(State.Map.Combined - State.Map.PlagueScore) / Territory.Unit;
         float margin = (float)(State.Map.Scores[0] - State.Map.Scores[1]) / Territory.Unit;
         for (int i = 0; i < 2; i++)
         {
-            var tray = State.Tray(i);
-            for (int j = 0; j < tray.Count; j++)
-            {
-                margin += (1 - 2 * i) * tray[j].Cells.Length;
-                team += tray[j].Cells.Length;
-            }
+            int material = State.PlayableTiles(i);
+            margin += (1 - 2 * i) * material;
+            team += material;
         }
         float hint = MathF.Tanh(margin / 4f);
         // Current points + unspent material, allowing for continuing growth.
@@ -247,7 +244,7 @@ sealed class Actor
         info[5] = game.Turn; info[6] = game.TotalTurns;
         info[7] = (float)game.Map.Scores[0] / Territory.Unit;
         info[8] = (float)game.Map.Scores[1] / Territory.Unit;
-        info[9] = game.Map.Plagued;
+        info[9] = (float)game.Map.PlagueScore / Territory.Unit;
         var action = root.Choices[selected];
         info[10] = action.Kind;
         info[11] = evaluations;

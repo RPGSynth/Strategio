@@ -46,6 +46,45 @@ namespace Strategio
             Render("");
             Render("Pause", "Escape");
 
+            // Exercise both halves of a tactical move through the real UI.
+            // The first black response has ID -1, even if it covers several cells.
+            app = new Table(r.Canvas) { Seed = 312 };
+            Render("", "Enter");
+            Render("", "", 788, 443, true);
+            var duel = app.Game;
+            var target = duel.LastBlack[0];
+            int X(int col) => (int)(426 + 45.25 * (col + .5));
+            int Y(int row) => (int)(81 + 45.25 * (row + .5));
+            void PlayTactic(bool shield)
+            {
+                int turn = duel.Turn;
+                int actor = duel.Seat;
+                Render("", shield ? "G" : "X");
+                for (int slot = 0; slot < duel.Bag.Count; slot++)
+                {
+                    Render("", (slot + 1).ToString());
+                    for (int x = 0; x < 16; x++)
+                        for (int y = 0; y < 16; y++)
+                        {
+                            var anchor = new Cell(x, y);
+                            if (duel.TacticError(anchor, target, shield) != null) continue;
+                            Render("", "", X(target.x), Y(target.y), true);
+                            if (duel.Turn != turn) throw new InvalidOperationException("Picking a target spent a turn.");
+                            var pivot = anchor + duel.Footprint.Pivot;
+                            Render(shield ? "Reinforce" : "BreakShield", "", X(pivot.x), Y(pivot.y));
+                            Render("", "", X(pivot.x), Y(pivot.y), true);
+                            if (duel.LastActionTurn != turn + 1 || !duel.SkipsNext(actor) ||
+                                duel.Fortified(-1) != shield || duel.PieceId[target.x, target.y] != -1)
+                                throw new InvalidOperationException("Black target, shield or turn cost mismatch.");
+                            return;
+                        }
+                }
+                throw new InvalidOperationException("No placement beside the Plague.");
+            }
+            PlayTactic(true);
+            Render("Shielded");
+            PlayTactic(false);
+
             app = new Table(r.Canvas) { Seed = 1 };
             Render("", "", 215, 420, true); Render("", "", 0, 0, false, "64"); Render("", "Tab");
             Render("", "", 0, 0, false, "22"); Render("", "Tab");
@@ -91,8 +130,11 @@ namespace Strategio
                 app.Options.Width = app.Options.Height = 8;
                 app.Options.Players = 2;
                 Render("", "Enter");
+                // Four early passes let the three-tile Plague draw level with
+                // builders on this short board, exercising the exact tie rule.
+                if (win) for (int i = 0; i < 4; i++) { Render("", "P"); Render("", "Enter"); }
                 while (!app.Game.Finished) BuildNext(seed + app.Game.Turn * 3);
-                if (!tie && app.Game.Map.Combined == Territory.Unit * app.Game.Map.Plagued)
+                if (!tie && app.Game.Map.Combined == app.Game.Map.PlagueScore)
                 {
                     if (!app.Game.PlagueWins) throw new InvalidOperationException("The Plague must win ties.");
                     Render("Equal");

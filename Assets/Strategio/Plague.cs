@@ -10,6 +10,7 @@ namespace Strategio
     {
         public const int Black = -2;
         public const int JumpPercent = 5;
+        public const int MaxSize = 3;
         public enum Growth { None, Seed, Spread, Jump, Contained }
         readonly Shape[] pool;
         readonly int seed;
@@ -21,7 +22,9 @@ namespace Strategio
 
         public Plague(IEnumerable<Shape> deck, int matchSeed, Rules setup)
         {
-            pool = deck.ToArray();
+            // Sample whole eligible pieces, preserving the original deal's frequencies.
+            pool = deck.Where(piece => piece.Cells.Length <= MaxSize).ToArray();
+            if (pool.Length == 0) throw new ArgumentException("Plague needs at least one shape of up to three tiles.", nameof(deck));
             seed = matchSeed;
             // Many opponents can lose interior tiles to a rival boundary.
             // Longer games also average away the natural swing of the draw.
@@ -41,13 +44,13 @@ namespace Strategio
             // The shorter side limits how many open routes the Plague has.
             // Leave boards up to 10 across alone. Stop increasing the effect
             // at 20, and cap the total extra samples in very long games:
-            // a duel still has at most six sieges, even on a 64 x 64 board.
+            // the effect tapers off on boards larger than 20 x 20.
             double span = Math.Clamp((Math.Min(setup.Width, setup.Height) - 10) / 10.0, 0, 1);
             double seats = 2.0 / setup.Players;
             double duration = Math.Min(1, turns / 18.0) * Math.Min(1, 48.0 / turns);
             extraDraws += .22 * Math.Sqrt(span) * seats * duration * (1 - .7 * crowding);
 
-            // A successful multi-tile siege costs material on BOTH sides.
+            // Clearing a rival group takes enemy tiles and costs a future turn.
             // Bias just that response and the following one toward small pieces.
             siegeDraws = 6 * span * span * seats;
             MeanSize = MeanMinimum(extraDraws);
@@ -60,7 +63,7 @@ namespace Strategio
         {
             int draws = 1 + (int)extra;
             double fraction = extra - (int)extra, mean = 0;
-            for (int size = 1; size <= 5; size++)
+            for (int size = 1; size <= MaxSize; size++)
             {
                 int count = 0;
                 foreach (var piece in pool)

@@ -18,7 +18,7 @@ class PhoneTests(unittest.TestCase):
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(step)
             model = Network(20, 24)
-            torch.save(dict(version=1, counts=dict(step=step, games=step * 10),
+            torch.save(dict(version=2, counts=dict(step=step, games=step * 10),
                             metrics=dict(eval_win=.5, eval_games=32), model=model.state_dict()),
                        self.run / "best.pt")
 
@@ -77,13 +77,15 @@ class PhoneTests(unittest.TestCase):
                         break
                     seats.add(state["seat"])
                     duel = self.call("next", revision=revision)
-                    self.assertEqual(duel["state"]["turn"], state["turn"] + 1)
+                    self.assertEqual(duel["state"]["turn"], state["turn"] + 1 + len(duel["state"]["skipped"]))
                     self.assertEqual(duel["state"]["lastMove"]["seat"], state["seat"])
                     self.assertNotEqual(duel["revision"], revision)
                     self.call("next", expected=409, revision=revision)
                     self.assertEqual(self.call("status"), duel)
                 self.assertEqual(seats, {0, 1})
                 self.assertEqual(state["black"] > 0, plague)
+                self.assertGreaterEqual(state["plagueScore"], state["black"])
+                self.assertEqual(state["winner"] == "plague", plague and state["plagueScore"] >= state["combined"])
                 self.call("next", expected=409, revision=revision)
                 self.assertEqual(self.call("status"), duel)
 
@@ -95,6 +97,9 @@ class PhoneTests(unittest.TestCase):
         self.assertTrue(moved["state"]["replies"])
         self.assertGreater(moved["state"]["black"], 0)
         self.assertNotEqual(moved["revision"], duel["revision"])
+        for params in ({}, {"targetX": 1}, {"targetX": 20, "targetY": 0}, {"targetX": 12, "targetY": 10}):
+            self.call("move", expected=409, slot=0, kind=1, transform=0, x=0, y=0,
+                      revision=moved["revision"], **params)
         self.call("move", expected=409, **move)
         self.assertEqual(self.call("status"), moved)
         self.publish(50)

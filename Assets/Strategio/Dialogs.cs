@@ -51,7 +51,7 @@ namespace Strategio
                 case Dialog.Length:
                     {
                         Sheet(600, 474, "Match length");
-                        c.Text("Each player takes one turn per round.", 800, 372, 21, Muted, Sans, .5f);
+                        c.Text("Each player has one turn per round unless skipped.", 800, 372, 21, Muted, Sans, .5f);
                         c.Text("Rounds", 562, 457, 22, Ivory, Bold);
                         Stepper(3, 827, 425, 210, Options.Validated().Deal, Options.MinDeal, Options.MaxRounds);
                         c.Text((Options.Rounds == 0 ? "Automatic" : "Custom") + "   /   " + Options.Validated().Deal + " per player", 800, 535, 19, Gold, Sans, .5f);
@@ -77,21 +77,21 @@ namespace Strategio
                         }
                         if (outbreak)
                         {
-                            Row(0, "One draw after every action", "The Plague copies shapes from all starting trays, even after a pass.",
+                            Row(0, "One draw per turn", "The Plague draws a shape of up to three tiles, even on a skipped turn.",
                                 "It starts at random. New pieces normally touch black along an edge.");
                             Row(1, "Box it in", "A blocked draw tries smaller shapes. Seal every edge to stop it.",
                                 "Each turn has a " + Plague.JumpPercent + "% chance of starting a distant outbreak.");
-                            Row(2, "Slower growth on wide boards", "With both sides over 10, smaller shapes become more likely.",
-                                "If a siege clears 2+ tiles, the next two draws favour them even more.");
-                            Row(3, "Permanent black squares", "Each black tile scores one for the Plague, even inside a region.",
-                                "It never helps close a wall. You cannot claim, shield or remove it.");
+                            Row(2, "Black walls win territory", "Every black square scores one point, even inside a rival region.",
+                                "Black tiles also vote for territory. Tied leaders split empty squares.");
+                            Row(3, "Attack or reinforce", "Use Siege to remove a black piece or Fortify to give it a shield.",
+                                "Choose the piece, then place your shape against one of its edges.");
                             Row(4, "Survive together, win on points", "Your combined score must beat the Plague. It wins ties.",
                                 "If you survive, the highest score wins. Tied leaders share victory.");
                         }
                         else if (!tactics)
                         {
-                            Row(0, "Take turns", "You each start with the same shapes. Everyone opens once per cycle,",
-                                "in a drawn order. The final round is placement only.");
+                            Row(0, "Take turns", "You each start with the same shapes. The opening player rotates.",
+                                "You can build, attack or fortify through the final round.");
                             Row(1, "Build your position", "Pick a shape and click an empty spot. Rotate with Q or E and flip",
                                 "with F. If no shape fits anywhere, you can still place one square.");
                             Row(2, "Close a region", "Each exposed tile earns a point. Surround empty cells so they have",
@@ -103,16 +103,16 @@ namespace Strategio
                         }
                         else
                         {
-                            Row(0, "Siege   /   X or right-click", "You have three sieges per match. Target a rival piece sharing an edge",
-                                "with yours. Spend a shape with at least as many tiles as the target.");
-                            Row(1, "Protection", "A player can be attacked once per round. After a hit, they also need",
-                                "a turn to respond before anyone can attack them again.");
-                            Row(2, "Fortify   /   G", "Spend a shape to shield one of your pieces. The next siege breaks",
-                                "its shield and leaves the piece in place. Shields cannot stack.");
-                            Row(3, "Scout   /   T", "Tile counts are public. Spend a shape to see the scores and map.",
-                                "End scouting to hide the map before handing over.");
-                            Row(4, "Pass or undo", "P discards a shape. U requests approval for the last move. Scouting",
-                                "and finished matches are locked. Undo also rewinds any growth.");
+                            Row(0, "Siege   /   X or right-click", "Target a rival or black piece. Place a shape at least as large against",
+                                "its edge to remove it. Each player can be hit once per round.");
+                            Row(1, "Fortify   /   G", "Choose one of your pieces or a black piece, then place any shape",
+                                "against its edge. A shield blocks one attack. Shields cannot stack.");
+                            Row(2, "The cost of tactics", "Your new shape stays on the board. Skip your next turn after a siege",
+                                "or fortification. In the final round there is no turn left to skip.");
+                            Row(3, "Scout or pass", "T spends a shape to see the scores and map. P discards a shape.",
+                                "Neither action is available in the final round.");
+                            Row(4, "Undo   /   U", "Request approval to undo the last move, its skips and Plague growth.",
+                                "Scouting and finished matches are locked.");
                         }
                         if (Button(398, 763, 182, 54, "Basics", false, null, tactics || outbreak)) Open(Dialog.Help);
                         if (Button(593, 763, 182, 54, "Tactics", false, null, !tactics)) Open(Dialog.Tactics);
@@ -141,7 +141,7 @@ namespace Strategio
                             {
                                 territory = true;
                                 placedAt = c.Time;
-                                removing = fortifying = false;
+                                ClearTactic();
                                 notice = "";
                             }
                             Open(Dialog.None);
@@ -183,8 +183,8 @@ namespace Strategio
                         float y = 450 - h * .5f;
                         Sheet(768, h, title);
                         string summary = Game.Setup.PlagueEnabled
-                            ? "Players   " + Game.Map.Combined / Territory.Unit + "     /     The Plague   " + Game.Map.Plagued +
-                                (Game.Map.Combined == Game.Map.Plagued * Territory.Unit ? "     /     Plague wins ties" : "")
+                            ? "Players   " + Game.Map.CombinedPoints + "     /     The Plague   " + Game.Map.PlaguePoints +
+                                (Game.Map.Combined == Game.Map.PlagueScore ? "     /     Plague wins ties" : "")
                             : Game.Turn + " turns   /   " + Game.Filled + " tiles placed";
                         c.Text(summary, 800, y + 152, 21, Game.Setup.PlagueEnabled ? Silver : Muted, Bold, .5f);
                         int place = 0;

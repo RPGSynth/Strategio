@@ -66,7 +66,6 @@ namespace Strategio
 
     public sealed class Match
     {
-        public const int SiegeLimit = 3;
         public readonly Rules Setup;
         public readonly int[,] Board, PieceId;
         public Territory Map { get; private set; }
@@ -104,10 +103,44 @@ namespace Strategio
         public int Seat => SeatAt(Math.Min(Turn, TotalTurns - 1));
         public int Round => Math.Min(Setup.Deal, Turn / Setup.Players + 1);
         public bool FinalRound => Round == Setup.Deal;
-        public bool PlagueWins => Finished && Setup.PlagueEnabled && Map.Plagued * Territory.Unit >= Map.Combined;
+        public bool PlagueWins => Finished && Setup.PlagueEnabled && Map.PlagueScore >= Map.Combined;
         public bool PlayersWin => Finished && !PlagueWins;
         public Plague.Growth LastGrowth => Turn == 0 ? Plague.Growth.None : history[Turn - 1].Growth;
-        public IReadOnlyList<Cell> LastBlack => Turn == 0 ? Array.Empty<Cell>() : history[Turn - 1].Black;
+        // A tactic can advance over one or several skipped seats, even across a
+        // change of opener. Keep one history entry per scheduled turn so IDs,
+        // round numbers and outbreak seeds all use the same timeline.
+        public int LastActionTurn
+        {
+            get
+            {
+                int t = Turn;
+                while (t > 0 && history[t - 1].Kind == Action.Skip) t--;
+                return t;
+            }
+        }
+        public IReadOnlyList<int> LastSkipped
+        {
+            get
+            {
+                int t = LastActionTurn;
+                if (Turn == t) return Array.Empty<int>();
+                var result = new int[Turn - t];
+                for (int i = t; i < Turn; i++) result[i - t] = history[i].Actor;
+                return result;
+            }
+        }
+        public IReadOnlyList<Cell> LastBlack
+        {
+            get
+            {
+                if (Turn == 0) return Array.Empty<Cell>();
+                int t = LastActionTurn;
+                if (t == Turn) return history[t - 1].Black;
+                var cells = new List<Cell>();
+                for (int i = t - 1; i < Turn; i++) cells.AddRange(history[i].Black);
+                return cells;
+            }
+        }
         // Derive the remaining response from history so undo and search
         // branches cannot extend or lose it. Consecutive sieges never stack.
         public bool SmallerNextDraw => plague != null && plague.SiegeRelief && !Finished &&
@@ -119,15 +152,16 @@ namespace Strategio
         public bool Scouting { get; private set; }
         public bool Reveal => Finished || Scouting;
         public bool CanAct => !Finished && !Scouting;
-        public bool CanUseTactics => CanAct && !FinalRound;
+        public bool CanUseTactics => CanAct;
+        public bool CanScout => CanAct && !FinalRound;
         public bool CanPass => CanAct && !FinalRound;
         public int Remaining => TotalTurns - Turn;
         public IReadOnlyList<Shape> Bag => trays[Seat];
         public IReadOnlyList<Shape> Tray(int seat) => trays[seat];
         public Shape Hand { get; private set; }
         public int Selected { get; private set; }
-        public int LastPlaced => Turn > 0 && history[Turn - 1].Kind == Action.Place ? Turn : -1;
-        public int LastActor => Turn > 0 ? history[Turn - 1].Actor : -1;
+        public int LastPlaced => Turn > 0 && history[LastActionTurn - 1].Squares != null ? LastActionTurn : 0;
+        public int LastActor => Turn > 0 ? history[LastActionTurn - 1].Actor : -1;
         public int[] Ranking => Enumerable.Range(0, Setup.Players).OrderByDescending(i => Map.Scores[i]).ToArray();
         public int[] Winners
         {
@@ -140,22 +174,52 @@ namespace Strategio
         }
         public bool SingleFallback { get; private set; }
         public Shape Footprint => SingleFallback ? single : Hand;
-        public int SiegeLeft(int seat) => SiegeLimit - attacks[seat];
+        public bool SkipsNext(int seat) => pendingSkip[seat];
+        // A skip consumes time, not another shape. At most the largest N
+        // remaining pieces can be played in N available slots.
+        internal int PlayableTiles(int seat)
+        {
+            if (Finished) return 0;
+            int slots = Setup.Deal - Turn / Setup.Players - (pendingSkip[seat] ? 1 : 0);
+            for (int i = Turn - Turn % Setup.Players; i < Turn; i++)
+                if (SeatAt(i) == seat) slots--;
+            int omit = trays[seat].Count - slots;
+            int tilesLeft = 0;
+            Span<int> sizes = stackalloc int[6];
+            sizes.Clear();
+            foreach (var piece in trays[seat])
+            {
+                int size = piece.Cells.Length;
+                tilesLeft += size;
+                sizes[size]++;
+            }
+            for (int i = 1; i < sizes.Length && omit > 0; i++)
+            {
+                int drop = Math.Min(omit, sizes[i]);
+                tilesLeft -= drop * i;
+                omit -= drop;
+            }
+            return tilesLeft;
+        }
         public int TileCount(int seat) => tiles[seat];
         public bool Fortified(int id) => shields.Contains(id);
-        public int SizeOf(int id) => history[id - 1].Squares.Length;
-        public bool CanUndo => Turn > 0 && CanAct && !rewound && history[Turn - 1].Kind != Action.Scout;
+        // Positive IDs identify the played shape, negative IDs the Plague
+        // response on that same turn. Adjacent black shapes stay distinct.
+        public IReadOnlyList<Cell> PieceCells(int id) =>
+            id < 0 ? history[-id - 1].Black : history[id - 1].Squares;
+        public int SizeOf(int id) => PieceCells(id).Count;
+        public bool CanUndo => Turn > 0 && CanAct && !rewound && history[LastActionTurn - 1].Kind != Action.Scout;
         public int Approver => LastActor == Seat ? (Seat + 1) % Setup.Players : LastActor;
 
-        enum Action { Place, Siege, Fortify, Scout, Pass }
+        enum Action { Place, Siege, Fortify, Scout, Pass, Skip }
         sealed class Move
         {
             public Action Kind;
             public int Index, Actor, Owner, Id, PreviousHit, PreviousTurn;
             public bool Absorbed;
-            public bool ClearedGroup => Kind == Action.Siege && !Absorbed && Squares.Length >= 2;
+            public bool ClearedGroup => Kind == Action.Siege && Owner >= 0 && !Absorbed && Victim.Length >= 2;
             public Shape Original, Oriented;
-            public Cell[] Squares;
+            public Cell[] Squares, Victim;
             public Cell[] Black = Array.Empty<Cell>();
             public Plague.Growth Growth;
         }
@@ -164,7 +228,8 @@ namespace Strategio
         readonly List<Move> history;
         readonly List<Shape>[] trays;
         readonly HashSet<int> shields;
-        readonly int[] attacks, lastHit, lastTurn, tiles;
+        readonly int[] lastHit, lastTurn, tiles;
+        readonly bool[] pendingSkip;
         readonly Plague plague;
         int unspent;
         bool rewound;
@@ -181,7 +246,7 @@ namespace Strategio
             for (int x = 0; x < Setup.Width; x++)
                 for (int y = 0; y < Setup.Height; y++) Board[x, y] = -1;
             int n = Setup.Players;
-            lastHit = new int[n]; lastTurn = new int[n]; attacks = new int[n]; tiles = new int[n];
+            lastHit = new int[n]; lastTurn = new int[n]; pendingSkip = new bool[n]; tiles = new int[n];
             trays = new List<Shape>[n];
             var deal = DealShapes(new Random(seed));
             for (int i = 0; i < n; i++) trays[i] = new List<Shape>(deal);
@@ -206,7 +271,7 @@ namespace Strategio
             PieceId = (int[,])source.PieceId.Clone();
             lastHit = (int[])source.lastHit.Clone();
             lastTurn = (int[])source.lastTurn.Clone();
-            attacks = (int[])source.attacks.Clone();
+            pendingSkip = (bool[])source.pendingSkip.Clone();
             tiles = (int[])source.tiles.Clone();
             shields = new HashSet<int>(source.shields);
 
@@ -319,107 +384,126 @@ namespace Strategio
                 Board[p.x, p.y] = erase ? -1 : owner;
                 PieceId[p.x, p.y] = erase ? 0 : id;
             }
+            if (owner == Plague.Black) return;
             int delta = erase ? -squares.Length : squares.Length;
             Filled += delta;
             tiles[owner] += delta;
         }
-        void Spend(Move move)
+        void Advance(Move move, ref int black)
         {
             int seat = Seat;
             move.Actor = seat;
+            move.PreviousTurn = lastTurn[seat];
+            lastTurn[seat] = Turn + 1;
+            history.Add(move);
+            if (plague == null) return;
+            // Keep space for every remaining shape and at least one black
+            // tile per scheduled slot, including any automatic skips.
+            int capacity = Board.Length - Filled - black - unspent - Remaining;
+            bool afterSiege = move.ClearedGroup || (Turn >= 2 && history[Turn - 2].ClearedGroup);
+            move.Black = plague.Draw(Board, Turn, black, capacity, out move.Growth, afterSiege);
+            Write(move.Black, Plague.Black, -Turn);
+            black += move.Black.Length;
+        }
+
+        void Spend(Move move)
+        {
+            int actor = Seat;
             move.Index = Selected;
             move.Original = Bag[Selected];
             move.Oriented = Hand;
-            move.PreviousTurn = lastTurn[seat];
-            lastTurn[seat] = Turn + 1;
-            trays[seat].RemoveAt(Selected);
-            history.Add(move);
-            if (plague != null)
+            trays[actor].RemoveAt(Selected);
+            if (plague != null) unspent -= move.Original.Cells.Length;
+            int black = Map.Plagued;
+            if (move.Kind == Action.Siege && move.Owner == Plague.Black && !move.Absorbed)
+                black -= move.Victim.Length;
+            if (move.Kind == Action.Siege || move.Kind == Action.Fortify)
+                pendingSkip[actor] = !FinalRound;
+            Advance(move, ref black);
+            while (!Finished && pendingSkip[Seat])
             {
-                // Reserve every unplayed human tile and at least one black
-                // square per remaining action, even at the custom round limit.
-                unspent -= move.Original.Cells.Length;
-                int capacity = Board.Length - Filled - Map.Plagued - unspent - Remaining;
-                bool afterSiege = move.ClearedGroup || (Turn >= 2 && history[Turn - 2].ClearedGroup);
-                move.Black = plague.Draw(Board, Turn, Map.Plagued, capacity, out move.Growth, afterSiege);
-                foreach (var p in move.Black) Board[p.x, p.y] = Plague.Black;
+                pendingSkip[Seat] = false;
+                Advance(new Move { Kind = Action.Skip }, ref black);
             }
             rewound = false;
             Refresh();
         }
 
-        public bool Place(Cell anchor)
+        bool Build(Cell anchor, Move move)
         {
-            if (!CanPlace(anchor)) return false;
-            var cells = Footprint.Cells.Select(c => c + anchor).ToArray();
-            Write(cells, Seat, Turn + 1);
-            Spend(new Move { Squares = cells, Kind = Action.Place });
-            return true;
-        }
-
-        public bool Protected(int owner)
-        {
-            int hit = lastHit[owner];
-            return hit > 0 && ((hit - 1) / Setup.Players == Turn / Setup.Players || hit > lastTurn[owner]);
-        }
-
-        // All target checks are shared between the previews, buttons and
-        // right-click shortcuts. Adjacency is tested against the whole piece.
-        public string TargetError(Cell target, bool fortify)
-        {
-            if (!CanUseTactics) return FinalRound ? "Final round. Place a shape." : "Tactics unavailable.";
-            if (!fortify && SiegeLeft(Seat) == 0) return "No sieges left.";
-            if (InBounds(target) && Board[target.x, target.y] == Plague.Black) return "The Plague is permanent.";
-            if (!InBounds(target) || PieceId[target.x, target.y] == 0) return "Choose a piece on the board.";
-            int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
-            if (fortify)
-            {
-                if (owner != Seat) return "Fortify one of your own pieces.";
-                return Fortified(id) ? "This piece already has a shield." : null;
-            }
-            if (owner == Seat) return "Choose a rival piece.";
-            if (Protected(owner)) return "That player is protected after a siege.";
-            if (Hand.Cells.Length < SizeOf(id)) return "Choose a shape with at least " + SizeOf(id) + " tiles.";
-            foreach (var p in history[id - 1].Squares)
-                foreach (var side in Cell.Sides)
-                {
-                    var q = p + side;
-                    if (InBounds(q) && Board[q.x, q.y] == Seat) return null;
-                }
-            return "Your tiles must share an edge with that piece.";
-        }
-
-        public bool Siege(Cell target)
-        {
-            if (TargetError(target, false) != null) return false;
-            int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
-            var move = new Move
-            {
-                Kind = Action.Siege,
-                Owner = owner,
-                Id = id,
-                PreviousHit = lastHit[owner],
-                Squares = history[id - 1].Squares,
-                Absorbed = shields.Remove(id)
-            };
-            if (!move.Absorbed) Write(move.Squares, owner, id, true);
-            lastHit[owner] = Turn + 1;
-            attacks[Seat]++;
+            move.Squares = Footprint.Cells.Select(c => c + anchor).ToArray();
+            Write(move.Squares, Seat, Turn + 1);
             Spend(move);
             return true;
         }
 
-        public bool Fortify(Cell target)
+        public bool Place(Cell anchor) => CanPlace(anchor) && Build(anchor, new Move { Kind = Action.Place });
+
+        public bool Protected(int owner)
         {
-            if (TargetError(target, true) != null) return false;
+            if (owner == Plague.Black) return false;
+            int hit = lastHit[owner];
+            return hit > 0 && ((hit - 1) / Setup.Players == Turn / Setup.Players || hit > lastTurn[owner]);
+        }
+
+        public string TargetError(Cell target, bool fortify)
+        {
+            if (!CanUseTactics) return "Tactics unavailable.";
+            if (!InBounds(target) || PieceId[target.x, target.y] == 0) return "Choose a piece on the board.";
+            int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
+            if (fortify)
+            {
+                if (owner != Seat && owner != Plague.Black) return "Shield your own piece or the Plague.";
+                return Fortified(id) ? "This piece already has a shield." : null;
+            }
+            if (owner == Seat) return "Attack a rival or the Plague.";
+            if (Protected(owner)) return "That player is protected after a siege.";
+            if (Footprint.Cells.Length < SizeOf(id)) return "Place at least " + SizeOf(id) + " tiles to attack.";
+            return null;
+        }
+
+        public string TacticError(Cell anchor, Cell target, bool fortify)
+        {
+            string reason = TargetError(target, fortify);
+            if (reason != null) return reason;
+            if (!CanPlace(anchor)) return "Place the entire shape on empty squares.";
+            int id = PieceId[target.x, target.y];
+            foreach (var offset in Footprint.Cells)
+                foreach (var side in Cell.Sides)
+                {
+                    var q = anchor + offset + side;
+                    if (InBounds(q) && PieceId[q.x, q.y] == id) return null;
+                }
+            return "Your new shape must share an edge with the target.";
+        }
+
+        public bool Siege(Cell target, Cell anchor)
+        {
+            if (TacticError(anchor, target, false) != null) return false;
+            int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
+            var move = new Move
+            {
+                Kind = Action.Siege, Owner = owner, Id = id,
+                PreviousHit = owner >= 0 ? lastHit[owner] : 0,
+                Victim = id < 0 ? history[-id - 1].Black : history[id - 1].Squares,
+                Absorbed = shields.Remove(id)
+            };
+            if (!move.Absorbed) Write(move.Victim, owner, id, true);
+            if (owner >= 0) lastHit[owner] = Turn + 1;
+            return Build(anchor, move);
+        }
+
+        public bool Fortify(Cell target, Cell anchor)
+        {
+            if (TacticError(anchor, target, true) != null) return false;
             int id = PieceId[target.x, target.y];
             shields.Add(id);
-            Spend(new Move { Kind = Action.Fortify, Id = id });
-            return true;
+            return Build(anchor, new Move { Kind = Action.Fortify, Id = id });
         }
+
         public bool Scout()
         {
-            if (!CanUseTactics) return false;
+            if (!CanScout) return false;
             Scouting = true;
             Spend(new Move { Kind = Action.Scout });
             return true;
@@ -442,21 +526,26 @@ namespace Strategio
         public bool Undo(int approvalSeat = -1)
         {
             if (!CanUndo || approvalSeat != Approver) return false;
-            var move = history[Turn - 1];
-            history.RemoveAt(Turn - 1);
-            if (plague != null) unspent += move.Original.Cells.Length;
-            foreach (var p in move.Black) Board[p.x, p.y] = -1;
-            lastTurn[move.Actor] = move.PreviousTurn;
-            switch (move.Kind)
+            // Roll back the action and all the skipped slots it advanced over.
+            // Remove outbreaks before restoring the victim, since the freed
+            // squares may already have been occupied by a new black shape.
+            Move move;
+            do
             {
-                case Action.Place: Write(move.Squares, move.Actor, 0, true); break;
-                case Action.Fortify: shields.Remove(move.Id); break;
-                case Action.Siege:
-                    attacks[move.Actor]--;
-                    lastHit[move.Owner] = move.PreviousHit;
-                    if (move.Absorbed) shields.Add(move.Id);
-                    else Write(move.Squares, move.Owner, move.Id);
-                    break;
+                move = history[Turn - 1];
+                history.RemoveAt(Turn - 1);
+                Write(move.Black, Plague.Black, 0, true);
+                lastTurn[move.Actor] = move.PreviousTurn;
+                pendingSkip[move.Actor] = move.Kind == Action.Skip;
+            } while (move.Kind == Action.Skip);
+            if (plague != null) unspent += move.Original.Cells.Length;
+            if (move.Squares != null) Write(move.Squares, move.Actor, 0, true);
+            if (move.Kind == Action.Fortify) shields.Remove(move.Id);
+            if (move.Kind == Action.Siege)
+            {
+                if (move.Owner >= 0) lastHit[move.Owner] = move.PreviousHit;
+                if (move.Absorbed) shields.Add(move.Id);
+                else Write(move.Victim, move.Owner, move.Id);
             }
             trays[move.Actor].Insert(move.Index, move.Original);
             Refresh();

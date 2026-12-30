@@ -139,31 +139,36 @@
     c.drawImage(stamp(seat, variant), .025, .025, .95, .95);
   }
 
-  function territory(c, owner, tile) {
-    const seat = owner === 0 ? blue : red;
-    if (owner === 2) {
-      box(c, .065, .065, .87, .87, .085, blue);
+  const territoryColors = [blue, red, "#020407"];
+  function territory(c, mask, tile) {
+    if (mask && (mask & (mask-1))) {
+      // Stripes use the actual tied colors, including a possible three-way tie.
+      const colors = territoryColors.filter((_,seat) => mask & (1 << seat));
+      box(c, .065, .065, .87, .87, .085, colors[0]);
       c.save(); c.clip();
-      c.fillStyle = red;
-      c.fillRect(.5, 0, .5, 1);
+      const w = .87 / colors.length;
+      for (let i=1; i<colors.length; i++) {
+        c.fillStyle = colors[i];
+        c.fillRect(.065 + i*w, 0, w + .01, 1);
+      }
       c.restore();
-    } else if (owner === 0 || owner === 1) {
-      box(c, .065, .065, .87, .87, .085, tile === -1 ? seat+"a8" : seat);
+    } else if (mask) {
+      const color = territoryColors[Math.log2(mask)];
+      box(c, .065, .065, .87, .87, .085, tile === -1 && mask!==4 ? color+"a8" : color);
       if (tile === -1) star(c, .5, .5, .31);
     } else if (tile >= 0) cross(c, tile === 0 ? blue : red);
   }
 
-  function preview(c, overlay, variant) {
-    const legal = overlay.valid !== false;
-    const placing = !overlay.kind;
+  function preview(c, kind, legal, variant) {
+    const placing = !kind;
     if (placing && legal) {
       c.globalAlpha = .68; jewel(c, 0, variant); c.globalAlpha = 1;
     }
     const rim = legal ? (placing ? "#baffef" : gold) : "#ff9288";
     box(c, .065, .065, .87, .87, .09, legal ? "#5ffad62b" : "#c82038ab", rim, .077);
     if (!legal) cross(c, "#fff");
-    else if (overlay.kind === 2) shield(c);
-    else if (overlay.kind === 1) {
+    else if (kind === 2) shield(c);
+    else if (kind === 1) {
       c.fillStyle = "#071421df";
       c.beginPath(); c.arc(.5, .5, .34, 0, Math.PI*2); c.fill();
       c.beginPath();
@@ -201,7 +206,7 @@
     layouts.set(canvas, {cols, rows, unit, left, top});
     const map = overlay?.map && state.territory;
     const growth = new Set(state.lastBlack), shields = new Set(state.shields);
-    const recent = new Set(lastMove?.kind === 0 ? lastMove.cells : []);
+    const recent = new Set(lastMove?.cells);
     const selected = new Set(overlay?.cells);
     c.setTransform(unit, 0, 0, unit, left, top);
     c.lineJoin = c.lineCap = "round";
@@ -221,12 +226,14 @@
           jewel(c, tile, variant);
           if (growth.has(i) || recent.has(i))
             box(c, .055, .055, .89, .89, .1, null, tile === -2 ? "#bdcbd9" : ivory, .053);
-          if (tile >= 0 && shields.has(ids[i])) shield(c);
+          if (shields.has(ids[i])) shield(c);
         } else {
           box(c, .026, .026, .948, .948, .065, wells[map ? 2 : (x+y)%2], "#78a3c620", .02);
           if (map) territory(c, map[i], tile);
         }
-        if (selected.has(i)) preview(c, overlay, variant);
+        if (selected.has(i)) preview(c, 0, overlay.fits, variant);
+        else if (ids[i] && ids[i]===overlay.targetId) preview(c, overlay.kind, overlay.targetValid, variant);
+        else if (overlay.eligible?.has(ids[i])) box(c,.055,.055,.89,.89,.09,null,gold,.06);
       }
     }
   }

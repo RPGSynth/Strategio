@@ -6,7 +6,7 @@ namespace SelfPlay;
 
 // Transform order matches the game's controls: optional flip, then 0..3 right turns.
 // Kind: 0 place, 1 siege, 2 fortify, 3 pass. Scouting is deliberately unavailable.
-public readonly record struct Choice(int Slot, int Transform, int X, int Y, int Kind)
+public readonly record struct Choice(int Slot, int Transform, int X, int Y, int Kind, int TargetX = -1, int TargetY = -1)
 {
     public int Cost(Match m) => m.Bag[Slot].Cells.Length;
 
@@ -14,48 +14,35 @@ public readonly record struct Choice(int Slot, int Transform, int X, int Y, int 
     {
         if (!m.CanAct || (uint)Slot >= m.Bag.Count || (uint)Transform >= 8 || (uint)Kind > 3) return false;
         m.Select(Slot);
-        var target = new Cell(X, Y);
-        switch (Kind)
-        {
-            case 1: return m.Siege(target);
-            case 2: return m.Fortify(target);
-            case 3: return m.Pass();
-        }
+        if (Kind == 3) return m.Pass();
         if (Transform >= 4) m.Flip();
         for (int i = Transform % 4; i > 0; i--) m.Rotate(true);
-        return m.Place(target);
+        var anchor = new Cell(X, Y);
+        var target = new Cell(TargetX, TargetY);
+        return Kind switch
+        {
+            1 => m.Siege(target, anchor),
+            2 => m.Fortify(target, anchor),
+            _ => m.Place(anchor)
+        };
     }
 
     public Cell[] Cells(Match m)
     {
         if (Kind == 3) return Array.Empty<Cell>();
-        var output = new Cell[Kind == 0 ? (m.SingleFallback ? 1 : Cost(m)) : m.SizeOf(m.PieceId[X, Y])];
+        var output = new Cell[m.SingleFallback ? 1 : Cost(m)];
         CopyCells(m, output);
         return output;
     }
 
-    // At most five affected cells. Callers encoding many actions can reuse one span.
+    // Only the new shape. A targeted piece has its own five slots in Encoder.
     public int CopyCells(Match m, Span<Cell> output)
     {
         if (Kind == 3) return 0;
+        var shape = m.SingleFallback ? m.Footprint : Orientations.Of(m.Bag[Slot]).Shapes[Transform];
         Cell p = new(X, Y);
-        if (Kind == 0)
-        {
-            var shape = m.SingleFallback ? m.Footprint : Orientations.Of(m.Bag[Slot]).Shapes[Transform];
-            for (int i = 0; i < shape.Cells.Length; i++) output[i] = p + shape.Cells[i];
-            return shape.Cells.Length;
-        }
-        // The entire connected piece is targeted, even when only one end touches us.
-        int id = m.PieceId[X, Y], size = m.SizeOf(id), count = 1;
-        output[0] = p;
-        for (int i = 0; i < count && count < size; i++)
-            foreach (var side in Cell.Sides)
-            {
-                var q = output[i] + side;
-                if (m.InBounds(q) && m.PieceId[q.x, q.y] == id && !output[..count].Contains(q))
-                    output[count++] = q;
-            }
-        return count;
+        for (int i = 0; i < shape.Cells.Length; i++) output[i] = p + shape.Cells[i];
+        return shape.Cells.Length;
     }
 }
 
@@ -171,8 +158,6 @@ public static class Actions
             slots++;
         }
         int count = 0;
-        if (m.CanUseTactics && buffer.Length > 1)
-            count = Tactics(m, rng, cursors[..slots], buffer);
         // Interleave distinct shapes so symmetric and awkward pieces get a turn.
         while (count < buffer.Length)
         {
@@ -181,92 +166,67 @@ public static class Actions
                 if (cursors[i].Next(m, out var choice)) buffer[count++] = choice;
             if (count == before) break;
         }
+        if (m.CanUseTactics && buffer.Length > 1)
+            count = Tactics(m, rng, buffer, count);
         rng.Shuffle(buffer.AsSpan(0, count));
         return count;
     }
 
-    static int Tactics(Match m, Random rng, ReadOnlySpan<Cursor> slots, Choice[] buffer)
+    // Derive legal tactics from the sampled placements. Keep separate reservoirs
+    // for rival attacks, own shields, black attacks and black shields so a large
+    // outbreak can't crowd out all other action types.
+    static int Tactics(Match m, Random rng, Choice[] buffer, int builds)
     {
+        int quota = Math.Max(1, buffer.Length / 12);
+        Span<Choice> samples = stackalloc Choice[4 * quota];
+        Span<int> totals = stackalloc int[4];
+        totals.Clear();
+        Span<Cell> cells = stackalloc Cell[5];
+        Span<int> seen = stackalloc int[20];
         int seat = m.Seat;
-        int quota = Math.Max(1, Math.Min(m.Turn, buffer.Length / 16));
-        Span<Cell> siege = stackalloc Cell[quota];
-        Span<Cell> fortify = stackalloc Cell[quota];
-        int enemies = 0, friends = 0;
-        if (m.TileCount(seat) > 0)
+        for (int i = 0; i < builds && m.Turn > 0; i++)
         {
-            int maxCost = 0;
-            foreach (var s in slots) maxCost = Math.Max(maxCost, m.Bag[s.Slot].Cells.Length);
-            bool canSiege = m.SiegeLeft(seat) > 0;
-            Span<byte> seen = stackalloc byte[m.Turn + 1];
-            seen.Clear();
-            for (int x = 0; x < m.Setup.Width; x++)
-                for (int y = 0; y < m.Setup.Height; y++)
+            var move = buffer[i];
+            int n = move.CopyCells(m, cells), used = 0;
+            for (int j = 0; j < n; j++)
+                foreach (var side in Cell.Sides)
                 {
-                    int id = m.PieceId[x, y];
-                    if (id == 0 || seen[id] != 0) continue;
-                    int owner = m.Board[x, y];
-                    var target = new Cell(x, y);
-                    if (owner == seat)
-                    {
-                        seen[id] = 1;
-                        if (!m.Fortified(id)) Sample(fortify, ref friends, target, rng);
-                    }
-                    else if (canSiege && !m.Protected(owner) && m.SizeOf(id) <= maxCost)
-                    {
-                        foreach (var d in Cell.Sides)
-                        {
-                            var q = target + d;
-                            if (!m.InBounds(q) || m.Board[q.x, q.y] != seat) continue;
-                            seen[id] = 1;
-                            Sample(siege, ref enemies, target, rng);
-                            break;
-                        }
-                    }
-                    else seen[id] = 1;
+                    var q = cells[j] + side;
+                    if (!m.InBounds(q)) continue;
+                    int id = m.PieceId[q.x, q.y];
+                    if (id == 0 || seen[..used].Contains(id)) continue;
+                    seen[used++] = id;
+                    int owner = m.Board[q.x, q.y];
+                    bool black = owner == Plague.Black;
+                    if (owner != seat && !m.Protected(owner) && m.SizeOf(id) <= n)
+                        Sample(samples, totals, quota, black ? 2 : 0, move with { Kind = 1, TargetX = q.x, TargetY = q.y }, rng);
+                    if ((owner == seat || black) && !m.Fortified(id))
+                        Sample(samples, totals, quota, black ? 3 : 1, move with { Kind = 2, TargetX = q.x, TargetY = q.y }, rng);
                 }
         }
-        // Reserve at least one construction option, even for very small buffers.
-        int count = 0, limit = buffer.Length - 1;
-        for (int i = 0; i < quota && count < limit; i++)
-        {
-            if (i < enemies)
+        // Keep at least one regular placement. With very narrow searches,
+        // select among the tactic types in random order.
+        int max = buffer.Length - 1;
+        int nSamples = 0;
+        for (int i = 0; i < 4; i++) nSamples += Math.Min(quota, totals[i]);
+        bool pass = m.CanPass && max > 0 && (nSamples < max || rng.Next(5) == 0);
+        if (pass) max--;
+        int count = Math.Min(builds, buffer.Length - (pass ? 1 : 0) - Math.Min(nSamples, max));
+        if (pass) buffer[count++] = new Choice(rng.Next(m.Bag.Count), 0, 0, 0, 3);
+        int start = rng.Next(4);
+        for (int i = 0; i < quota && count < buffer.Length; i++)
+            for (int j = 0; j < 4 && count < buffer.Length; j++)
             {
-                var p = siege[i];
-                int cost = m.SizeOf(m.PieceId[p.x, p.y]);
-                buffer[count++] = new Choice(Payment(m, slots, cost, rng), 0, p.x, p.y, 1);
+                int group = (start + j) % 4;
+                if (totals[group] > i) buffer[count++] = samples[group * quota + i];
             }
-            if (i < friends && count < limit)
-            {
-                var p = fortify[i];
-                buffer[count++] = new Choice(Payment(m, slots, 1, rng), 0, p.x, p.y, 2);
-            }
-        }
-        if (count < limit && m.CanPass)
-            buffer[count++] = new Choice(Payment(m, slots, 1, rng), 0, 0, 0, 3);
         return count;
     }
 
-    // Reservoir sample whole pieces, independent of their size or board position.
-    static void Sample(Span<Cell> targets, ref int count, Cell cell, Random rng)
+    static void Sample(Span<Choice> samples, Span<int> totals, int quota, int group, Choice choice, Random rng)
     {
-        int i = count < targets.Length ? count : rng.Next(count + 1);
-        if (i < targets.Length) targets[i] = cell;
-        count++;
-    }
-
-    // The slot order is shuffled. Mix low-cost sacrifices with other legal costs.
-    static int Payment(Match m, ReadOnlySpan<Cursor> slots, int minimum, Random rng)
-    {
-        int pick = -1, best = int.MaxValue;
-        bool cheapest = rng.Next(2) == 0;
-        foreach (var s in slots)
-        {
-            int size = m.Bag[s.Slot].Cells.Length;
-            if (size < minimum || size >= best) continue;
-            pick = s.Slot;
-            if (!cheapest || size == minimum) break;
-            best = size;
-        }
-        return pick;
+        int n = totals[group]++;
+        int index = n < quota ? n : rng.Next(n + 1);
+        if (index < quota) samples[group * quota + index] = choice;
     }
 }

@@ -14,7 +14,11 @@ static partial class Tests
             a.Board.Cast<int>().SequenceEqual(b.Board.Cast<int>()) &&
             a.PieceId.Cast<int>().SequenceEqual(b.PieceId.Cast<int>()) &&
             a.LastBlack.SequenceEqual(b.LastBlack) && a.Map.Scores.SequenceEqual(b.Map.Scores) &&
-            a.Map.Plagued == b.Map.Plagued && a.Winners.SequenceEqual(b.Winners);
+            a.Map.Plagued == b.Map.Plagued && a.Map.PlagueScore == b.Map.PlagueScore &&
+            a.LastSkipped.SequenceEqual(b.LastSkipped) && a.LastActionTurn == b.LastActionTurn &&
+            Enumerable.Range(0, a.Setup.Players).All(s => a.SkipsNext(s) == b.SkipsNext(s) &&
+                a.Protected(s) == b.Protected(s) && a.Tray(s).SequenceEqual(b.Tray(s))) &&
+            a.Winners.SequenceEqual(b.Winners);
 
         foreach (bool enabled in new[] { false, true })
         {
@@ -43,19 +47,21 @@ static partial class Tests
         root.Rotate(true);
         root.Flip();
         var attack = root.Fork();
-        Check(attack.Siege(victim) && attack.Protected(0) && attack.SiegeLeft(1) == 2, "Fork can siege");
-        Check(root.TileCount(0) == 1 && root.SiegeLeft(1) == 3 && !root.Protected(0), "Siege stays local");
+        var anchor = Beside(attack, victim);
+        Check(attack.Siege(victim, anchor) && attack.Protected(0) && attack.SkipsNext(1), "Fork can siege");
+        Check(root.TileCount(0) == 1 && !root.SkipsNext(1) && !root.Protected(0), "Siege stays local");
         var rollback = attack.Fork();
         Check(rollback.Undo(rollback.Approver) && !rollback.Fork().CanUndo && attack.CanUndo,
             "Undo lock copied and isolated");
         Check(rollback.Hand.Cells.SequenceEqual(root.Hand.Cells) && rollback.Selected == root.Selected &&
-            rollback.PieceId[7, 7] == 1 && attack.PieceId[7, 7] == 0, "Undo preserves orientation and placement IDs");
-        Check(rollback.Siege(victim) && SamePosition(attack, rollback), "Replay siege with original response");
+            rollback.PieceId[7, 7] == 1 && attack.PieceId[7, 7] <= 0, "Undo preserves orientation and placement IDs");
+        Check(rollback.Siege(victim, anchor) && SamePosition(attack, rollback), "Replay siege with original response");
         var defense = root.Fork();
-        Check(defense.Fortify(new Cell(7, 8)) && defense.Fortified(2) && !root.Fortified(2), "Independent shield");
+        var ally = new Cell(7, 8);
+        Check(defense.Fortify(ally, Beside(defense, ally)) && defense.Fortified(2) && !root.Fortified(2), "Independent shield");
         var counter = defense.Fork();
         Pick(counter, 5);
-        Check(counter.Siege(new Cell(7, 8)) && !counter.Fortified(2) && defense.Fortified(2), "Independent shield break");
+        Check(counter.Siege(ally, Beside(counter, ally)) && !counter.Fortified(2) && defense.Fortified(2), "Independent shield break");
         var scout = root.Fork();
         Check(scout.Scout() && scout.Fork().Scouting, "Copy scouting state");
         var exit = scout.Fork();
@@ -80,6 +86,6 @@ static partial class Tests
                 Enumerable.Range(0, root.TotalTurns).All(t => m.SeatAt(t) == root.SeatAt(t)),
                 "Resampling leaves deal, opening order and past actions intact");
         }
-        Check(root.Siege(victim) && SamePosition(root, attack), "Branches cannot change live outcome");
+        Check(root.Siege(victim, anchor) && SamePosition(root, attack), "Branches cannot change live outcome");
     }
 }

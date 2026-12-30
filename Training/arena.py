@@ -10,7 +10,7 @@ WORKER = Path(__file__).parent / "bin" / "Release" / "net8.0" / "SelfPlay.dll"
 
 
 def row_bytes(args):
-    return 384 + 48 * args.candidates + 12 * args.max_side ** 2
+    return 384 + 64 * args.candidates + 12 * args.max_side ** 2
 
 
 class Arena:
@@ -68,10 +68,10 @@ class Arena:
 
 def sample_board(raw, info, args):
     seat, _, enabled, w, h, turn, total = map(int, info[:7])
-    tiles = raw[384 + 48*args.candidates:].reshape(args.max_side, args.max_side, 12)[:h, :w]
+    tiles = raw[384 + 64*args.candidates:].reshape(args.max_side, args.max_side, 12)[:h, :w]
     board = np.full((h, w), -1, np.int8)
     board[tiles[:, :, 1] > 0] = seat
     board[tiles[:, :, 2] > 0] = 1-seat
     board[tiles[:, :, 3] > 0] = -2
     return dict(width=w, height=h, seat=seat, plague=bool(enabled), turn=turn, total=total,
-                scores=info[7:9].tolist(), black=int(info[9]), board=board.ravel().tolist())
+                scores=info[7:9].tolist(), black=int((board == -2).sum()), plagueScore=float(info[9]), board=board.ravel().tolist())

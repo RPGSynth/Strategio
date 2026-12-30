@@ -262,7 +262,7 @@ function showSample(s) {
   if(!s || !Array.isArray(s.board) || s.board.length!==s.width*s.height || !s.scores)return;
   sample=s;
   set("size",s.width+" × "+s.height+" · Plague "+(s.plague?"on":"off"));
-  set("a",fmt(s.scores[0],2));set("b",fmt(s.scores[1],2));set("p",s.plague?fmt(s.black):"Off");
+  set("a",fmt(s.scores[0],2));set("b",fmt(s.scores[1],2));set("p",s.plague?fmt(s.plagueScore??s.black,2):"Off");
   set("turn","Turn "+fmt(s.turn)+" / "+fmt(s.total));
   set("seat",s.turn>=s.total?"Finished":(s.seat===0?"Azure":"Crimson")+" to play");
   $("board").setAttribute("aria-label",$("size").textContent+", "+$("turn").textContent);

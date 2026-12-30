@@ -24,7 +24,8 @@ static class WorkerTests
         byte* board = (byte*)(moves + k * Encoder.ActionShorts);
         var rng = new Random(4080);
         int smallerDraws = 0, kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
-        for (int seed = 0; seed < 48; seed++)
+        int blackTactics = 0, skips = 0, lateTactics = 0, bonus = 0;
+        for (int seed = 0; seed < 96; seed++)
         {
             var (w, h, plague) = (seed % 4) switch
             {
@@ -43,7 +44,9 @@ static class WorkerTests
                 var node = new Node(game, k, rng);
                 Encoder.Write(row, side, game, node, deal);
                 float scale = MathF.Sqrt(w * h);
-                Check(globals[0] == (plague ? 1 : 0) && globals[8] == game.Map.Plagued / scale, "Plague observation");
+                Check(globals[0] == (plague ? 1 : 0) && globals[8] == (float)game.Map.PlagueScore / Territory.Unit / scale, "Plague observation");
+                if (game.Map.PlagueScore > game.Map.Plagued * Territory.Unit) bonus++;
+                Check(globals[12] == 0 && globals[19] == (game.SkipsNext(1 - seat) ? 1 : 0), "skip observation");
                 Check(globals[95] == (game.SmallerNextDraw ? 1 : 0), "siege response flag");
                 if (game.SmallerNextDraw) smallerDraws++;
                 Check(globals[6] == (game.SingleFallback ? 1 : 0), "fallback flag");
@@ -56,6 +59,10 @@ static class WorkerTests
                         int owner = game.Board[x, y];
                         Check((p[1] != 0) == (owner == seat) && (p[2] != 0) == (owner == 1 - seat) &&
                             (p[3] != 0) == (owner == Plague.Black), "seat-relative tiles");
+                        int id = game.PieceId[x, y];
+                        Check(p[9] == (id == 0 ? 0 : game.SizeOf(id)) && (p[8] == 1) == game.Fortified(id), "piece size and shield");
+                        Check((p[6] != 0) == (game.Map.Owner[x,y] == Plague.Black || (game.Map.SharedBy[x,y] & 4) != 0),
+                            "Plague territory plane");
                     }
                 for (int i = 0; i < 2; i++)
                     Check(globals[10 + 7 * i] == (float)game.Map.Scores[seat ^ i] / Territory.Unit / scale, "relative score");
@@ -70,15 +77,25 @@ static class WorkerTests
                     Check(move.Kind is >= 0 and <= 3 && action[6 + move.Kind] == 1, "action type");
                     Check(action[10] == game.Bag[move.Slot].Cells.Length && action[11] == cells.Length, "action cost or footprint");
                     var branch = game.Fork();
-                    Check(move.Apply(branch) && !branch.Scouting && branch.Turn == turn + 1, "illegal action or Scout");
+                    Check(move.Apply(branch) && !branch.Scouting && branch.Turn == turn + 1 + branch.LastSkipped.Count,
+                        "illegal action or Scout");
+                    skips += branch.LastSkipped.Count;
                     if (move.Kind is 1 or 2)
-                        Check(cells.Distinct().Count() == game.SizeOf(game.PieceId[move.X, move.Y]), "incomplete target");
+                    {
+                        int id = game.PieceId[move.TargetX, move.TargetY];
+                        var target = game.PieceCells(id);
+                        if (id < 0) blackTactics |= 1 << move.Kind;
+                        if (game.FinalRound) lateTactics |= 1 << move.Kind;
+                        Check(action[30] == target.Count && action[29] == (id < 0 ? 1 : 0) &&
+                              action[22] == (game.Fortified(id) ? 1 : 0), "target metadata");
+                        for (int j2 = 0; j2 < target.Count; j2++)
+                            Check(action[24+j2] == 1 + target[j2].x + side * target[j2].y, "target coordinate");
+                    }
                     for (int t = 0; t < cells.Length; t++)
                     {
                         var p = cells[t];
                         Check(action[t] == 1 + p.x + side * p.y, "padded action coordinate");
-                        if (move.Kind == 0) Check(branch.PieceId[p.x, p.y] == turn + 1, "transformed shape");
-                        else Check(game.PieceId[p.x, p.y] == game.PieceId[move.X, move.Y], "partial tactical target");
+                        Check(branch.PieceId[p.x, p.y] == turn + 1, "transformed shape");
                     }
                     if (move.Kind == 0) build = j;
                     kinds |= 1 << move.Kind;
@@ -94,11 +111,12 @@ static class WorkerTests
                 Check(node.Choices[pick].Apply(game), "commit");
             }
             int sign = game.Map.Scores[0].CompareTo(game.Map.Scores[1]);
-            bool lost = plague && game.Map.Combined <= game.Map.Plagued * Territory.Unit;
+            bool lost = plague && game.Map.Combined <= game.Map.PlagueScore;
             Check(Values.Terminal(game) == (lost ? new Values(-1, -1) : new Values(sign, -sign)), "terminal returns");
             if (lost) losses++;
             else if (sign != 0) wins++;
         }
+        Check(blackTactics == 6 && lateTactics == 6 && skips > 0 && bonus > 0, "missing black tactics, late tactics, skips, or territory");
         Check(smallerDraws > 0, "missing siege response in observations");
         Check(kinds == 15 && losses > 0 && wins > 0 && rescues > 0, "missing outcome, tactic or fallback coverage");
 

@@ -26,18 +26,18 @@ class Network(nn.Module):
         self.condition = nn.Sequential(nn.Linear(64, 64), nn.SiLU())
         self.value = nn.Sequential(nn.Linear(64, 32), nn.SiLU(), nn.Linear(32, 2), nn.Tanh())
         self.piece = nn.Embedding(21, 8)
-        # 32 gathered features + 64 board/global + 8 shape + 18 hand features
-        self.policy = nn.Sequential(nn.Linear(122, 64), nn.SiLU(), nn.Linear(64, 1))
+        # 32 placement + 32 target + 64 board/global + 8 shape + 21 action features
+        self.policy = nn.Sequential(nn.Linear(157, 64), nn.SiLU(), nn.Linear(64, 1))
         nn.init.zeros_(self.policy[-1].weight)
         nn.init.zeros_(self.policy[-1].bias)
         self.register_buffer("scales", torch.tensor(
-            [1, 1, 1, 1, 5, 5, 64, 64, 21, 5, 5, 10, 10, 10, 10, 10, 1, 5], dtype=torch.float))
+            [1, 1, 1, 1, 5, 5, 64, 64, 21, 5, 5, 10, 10, 10, 10, 10, 1, 5, 1, 5, 5], dtype=torch.float))
 
     def forward(self, raw):
         n = len(raw)
-        end = 384 + self.k * 48
+        end = 384 + self.k * 64
         g = raw[:, :384].view(torch.float32)
-        a = raw[:, 384:end].view(torch.int16).reshape(n, self.k, 24)
+        a = raw[:, 384:end].view(torch.int16).reshape(n, self.k, 32)
         board = raw[:, end:].reshape(n, self.side, self.side, 12).float().permute(0, 3, 1, 2)
         context = self.context(torch.asinh(g))
         mask = board[:, :1]
@@ -50,12 +50,16 @@ class Network(nn.Module):
         shared = self.condition(torch.cat((pooled, context.float()), 1))
         value = self.value(shared).float()
         flat = x.permute(0, 2, 3, 1).reshape(n, -1, 32)
-        indices = a[:, :, :5].long().reshape(n, -1)
+        # Gather the two footprints separately. Adjacent black shapes can be
+        # different targets even when a new placement touches both.
+        indices = torch.cat((a[:, :, :5], a[:, :, 24:29]), 2).long().reshape(n, -1)
         selected = flat.gather(1, (indices-1).clamp_min(0).unsqueeze(-1).expand(-1, -1, 32))
-        cells = (selected * (indices > 0).unsqueeze(-1)).reshape(n, self.k, 5, 32).sum(2)
-        coords = cells / a[:, :, 11:12].float().clamp_min(1)
+        cells = (selected * (indices > 0).unsqueeze(-1)).reshape(n, self.k, 2, 5, 32).sum(3)
+        sizes = torch.stack((a[:, :, 11], a[:, :, 30]), 2).float().clamp_min(1)
+        coords = (cells / sizes.unsqueeze(-1)).reshape(n, self.k, 64)
+        attributes = torch.cat((a[:, :, 6:24], a[:, :, 29:]), 2).float()
         features = torch.cat((coords, shared[:, None].expand(-1, self.k, -1).float(),
-                              self.piece(a[:, :, 14].long()), a[:, :, 6:].float() / self.scales), 2)
+                              self.piece(a[:, :, 14].long()), attributes / self.scales), 2)
         logits = self.policy(features).squeeze(-1).float().masked_fill(a[:, :, 5] == 0, -1e4)
         return logits, value
 

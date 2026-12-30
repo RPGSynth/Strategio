@@ -22,7 +22,8 @@ ENGINE = HERE / "PhoneEngine/bin/Release/net8.0/PhoneEngine.dll"
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/board.js": ("board.js", "text/javascript"), "/app.js": ("app.js", "text/javascript")}
-CANDIDATES = 96
+CANDIDATES = 24
+SIMULATIONS = 16
 SIDE = 20
 
 
@@ -40,7 +41,7 @@ class Champion:
         # The trainer publishes by replacement. Take a quick byte snapshot to
         # avoid holding its file open during deserialization on Windows.
         data = torch.load(io.BytesIO(self.path.read_bytes()), map_location="cpu", weights_only=True)
-        if data["version"] != 1:
+        if data["version"] != 2:
             raise ValueError("Incompatible checkpoint")
         model = Network(SIDE, CANDIDATES)
         model.load_state_dict(data["model"])
@@ -53,14 +54,15 @@ class Champion:
         self.model, self.meta = model.eval(), meta
 
     @torch.inference_mode()
-    def choose(self, observation):
+    def predict(self, observation):
         raw = torch.frombuffer(bytearray(base64.b64decode(observation)), dtype=torch.uint8)
-        logits, _ = self.model(raw.unsqueeze(0))
-        return int(logits[0].argmax())
+        logits, values = self.model(raw.unsqueeze(0))
+        return torch.cat((logits[0].softmax(0), values[0])).tolist()
 
 
 class Game:
-    def __init__(self):
+    def __init__(self, simulations=SIMULATIONS):
+        self.simulations = simulations
         self.child = subprocess.Popen(["dotnet", str(ENGINE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       text=True, encoding="utf-8", creationflags=HIDDEN)
         self.revision = secrets.token_hex(10)
@@ -83,21 +85,33 @@ class Game:
             raise Problem(result["error"])
         return result
 
+    def choose(self, policy):
+        response = self.send(op="observe", simulations=self.simulations)
+        while "observation" in response:
+            prediction = policy.predict(response["observation"])
+            if not self.simulations:
+                return max(range(CANDIDATES), key=prediction.__getitem__)
+            response = self.send(op="search", prediction=prediction)
+        return response["index"]
+
     def act(self, policy, command):
         if command["op"] == "next":
             if not self.state.get("watch") or self.state["finished"]:
                 raise Problem("Start an AI match first.")
-            index = policy.choose(self.send(op="observe")["observation"])
+            index = self.choose(policy)
             command = dict(op="choose", index=index)
         self.state = self.send(**command)
         self.revision = secrets.token_hex(10)
+        skipped = list((self.state["lastMove"] or {}).get("skipped", []))
         moves = []
         while (not self.state.get("watch") and not self.state["finished"]
                and not self.state["scouting"] and self.state["seat"] == 1):
-            index = policy.choose(self.send(op="observe")["observation"])
+            index = self.choose(policy)
             self.state = self.send(op="choose", index=index)
             moves.append(self.state["lastMove"])
+            skipped.extend(self.state["lastMove"]["skipped"])
         self.state["replies"] = moves
+        self.state["skipped"] = skipped
         self.state["policyStep"] = policy.meta["step"]
 
 
@@ -180,6 +194,9 @@ class Table:
                 if op == "move":
                     for key, limit in (("slot", 255), ("transform", 7), ("kind", 4), ("x", 19), ("y", 19)):
                         command[key] = number(data, key, 0, limit)
+                    if command["kind"] in (1, 2):
+                        for key in ("targetX", "targetY"):
+                            command[key] = number(data, key, 0, 19)
                 game.act(self.policy, command)
             elif op != "status":
                 raise Problem("Unknown game command.")

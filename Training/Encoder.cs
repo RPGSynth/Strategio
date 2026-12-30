@@ -6,7 +6,7 @@ namespace SelfPlay;
 // free, both trays and the original deal. No seed or future draws are exposed.
 static class Encoder
 {
-    internal const int Globals = 96, ActionShorts = 24, Planes = 12;
+    internal const int Globals = 96, ActionShorts = 32, Planes = 12;
     public static int Bytes(int side, int k) => 4 * Globals + 2 * ActionShorts * k + side * side * Planes;
 
     static int Mask(Shape s)
@@ -61,7 +61,7 @@ static class Encoder
         g[5] = game.Remaining > 1 && game.SeatAt(game.Turn + 1) == me ? 1 : 0;
         g[6] = game.SingleFallback ? 1 : 0;
         g[7] = game.Setup.Deal / 256f;
-        g[8] = map.Plagued / unit;
+        g[8] = (float)map.PlagueScore / Territory.Unit / unit;
         g[9] = game.Filled / unit;
         for (int i = 0; i < 2; i++)
         {
@@ -69,7 +69,7 @@ static class Encoder
             int baseIndex = 10 + i * 7;
             g[baseIndex] = (float)map.Scores[seat] / Territory.Unit / unit;
             g[baseIndex + 1] = game.TileCount(seat) / unit;
-            g[baseIndex + 2] = game.SiegeLeft(seat) / 3f;
+            g[baseIndex + 2] = game.SkipsNext(seat) ? 1 : 0;
             g[baseIndex + 3] = game.Protected(seat) ? 1 : 0;
             var tray = game.Tray(seat);
             g[baseIndex + 4] = tray.Count / (float)game.Setup.Deal;
@@ -81,7 +81,7 @@ static class Encoder
                 tiles += shape.Cells.Length;
             }
             g[baseIndex + 5] = tiles / unit;
-            g[baseIndex + 6] = g[baseIndex] + tiles / unit;
+            g[baseIndex + 6] = g[baseIndex] + game.PlayableTiles(seat) / unit;
         }
         g[24] = g[10] - g[17];
         g[25] = g[10] + g[17] - g[8];
@@ -103,17 +103,19 @@ static class Encoder
                 byte* a = board + Planes * (y * side + x);
                 a[0] = 1;
                 int seat = game.Board[x, y], id = game.PieceId[x, y];
-                if (seat >= 0)
+                if (id != 0)
                 {
-                    a[seat == me ? 1 : 2] = 1;
+                    a[seat == Plague.Black ? 3 : seat == me ? 1 : 2] = 1;
                     if (game.Fortified(id)) a[8] = 1;
                     a[9] = (byte)game.SizeOf(id);
                     if (x + 1 < w && game.PieceId[x + 1, y] == id) a[10] = 1;
                     if (y + 1 < h && game.PieceId[x, y + 1] == id) a[11] = 1;
                 }
-                else if (seat == Plague.Black) a[3] = 1;
-                if (map.Owner[x, y] >= 0) a[map.Owner[x, y] == me ? 4 : 5] = 1;
-                if (map.SharedBy[x, y] != 0) a[6] = 1;
+                // Multiple ownership planes can be set for split pockets.
+                int mask = map.SharedBy[x, y], owner = map.Owner[x, y];
+                if (owner == me || (mask & 1 << me) != 0) a[4] = 1;
+                if (owner == other || (mask & 1 << other) != 0) a[5] = 1;
+                if (owner == Plague.Black || (mask & 4) != 0) a[6] = 1;
                 if (map.Enclosed[x, y]) a[7] = 1;
             }
 
@@ -130,6 +132,20 @@ static class Encoder
             a[12] = (short)move.X;
             a[13] = (short)move.Y;
             a[14] = (short)TypeOf(game.Bag[move.Slot]);
+            if (move.Kind is 1 or 2)
+            {
+                int targetId = game.PieceId[move.TargetX, move.TargetY];
+                var target = game.PieceCells(targetId);
+                if (game.Fortified(targetId)) a[22] = 1;
+                for (int j = 0; j < target.Count; j++)
+                {
+                    var q = target[j];
+                    a[24 + j] = (short)(1 + q.x + side * q.y);
+                    if (map.Enclosed[q.x, q.y]) a[31]++;
+                }
+                a[29] = (short)(targetId < 0 ? 1 : 0);
+                a[30] = (short)target.Count;
+            }
             for (int j = 0; j < count; j++)
             {
                 var p = cells[j];
@@ -149,7 +165,6 @@ static class Encoder
                     if (game.Board[q.x, q.y] == me) a[20]++;
                     if (game.Board[q.x, q.y] == other) a[21]++;
                 }
-                if (game.Fortified(game.PieceId[p.x, p.y])) a[22] = 1;
                 if (game.Map.Owner[p.x, p.y] == me) a[23]++;
             }
         }

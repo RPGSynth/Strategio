@@ -56,58 +56,98 @@ static partial class Tests
         Check(m.Hand.Cells.Length == size, "Selected the right cost");
     }
 
+    // Find a legal placement touching any square of the targeted piece,
+    // independent of the engine's validation of the tactic itself.
+    static Cell? Contact(Match m, Cell target)
+    {
+        int id = m.PieceId[target.x, target.y];
+        foreach (var q in m.PieceCells(id))
+            foreach (var side in Cell.Sides)
+                foreach (var p in m.Footprint.Cells)
+                {
+                    var anchor = new Cell(q.x + side.x - p.x, q.y + side.y - p.y);
+                    if (m.CanPlace(anchor)) return anchor;
+                }
+        return null;
+    }
+    static Cell Beside(Match m, Cell target) => Contact(m, target) ??
+        throw new Exception($"No contact placement at {target.x}, {target.y} on turn {m.Turn}");
+
     static void Combat()
     {
         var a = new Cell(7, 7);
         var b = new Cell(7, 8);
         var c = new Cell(8, 7);
-        Match Fresh(int n = 2) => new Match(new Rules { Width = 25, Height = 25, Players = n, Rounds = 25 }, 13);
+        Match Fresh(int n = 2) => new Match(new Rules { Width = 25, Height = 25, Players = n, Rounds = 25, PlagueEnabled = false }, 13);
         var m = Fresh();
         Pick(m, 1);
         Check(m.Place(a), "Place single tile");
-        Check(!m.Siege(a) && !m.Fortify(a) && m.Turn == 1, "Cannot attack without a foothold or shield a rival");
         Pick(m, 1);
-        Check(m.Place(new Cell(8, 8)) && !m.Siege(a), "Diagonal is not adjacent");
-        Check(m.Undo(m.Approver) && !m.Undo(m.Approver), "Only one approved undo");
-        Pick(m, 1);
-        Check(m.Place(b) && m.Seat == 1, "Starter rotates");
-        Check(!m.Siege(b) && m.Siege(a) && m.Filled == 1 && m.SiegeLeft(1) == 2, "Only enemy pieces can be besieged");
-        Check(!m.Undo() && !m.Undo(m.Seat) && m.Undo(m.Approver), "Another seat must approve");
-        Check(m.Filled == 2 && !m.Protected(0) && m.SiegeLeft(1) == 3 && m.TileCount(0) == 1, "Restore all siege state");
-        for (int i = 1; i <= 3; i++)
+        Check(!m.Siege(a, new Cell(8, 8)) && !m.Siege(a, a) && !m.Siege(a, new Cell(-1, 0)) &&
+            !m.Fortify(a, b) && m.Turn == 1 && m.Filled == 1 && m.Bag.Count == 25,
+            "Reject diagonal, overlap, off-board placement and fortifying a rival without spending a piece");
+        Check(m.Siege(a, b) && m.Board[a.x, a.y] == -1 && m.Board[b.x, b.y] == 1 &&
+            m.Filled == 1 && m.TileCount(1) == 1 && m.Protected(0), "Siege places the selected shape and removes the target");
+        Check(m.Turn == 3 && m.LastActionTurn == 2 && m.Seat == 0 && m.LastSkipped.SequenceEqual(new[] { 1 }) &&
+            !m.SkipsNext(1) && m.Tray(1).Count == 24, "Back-to-back turn skipped without spending a second shape");
+        Check(!m.Undo() && !m.Undo(m.Seat) && m.Undo(m.Approver) && !m.Undo(m.Approver), "One approved undo");
+        Check(m.Turn == 1 && m.Filled == 1 && !m.Protected(0) && m.TileCount(0) == 1 && m.TileCount(1) == 0 &&
+            m.Bag.Count == 25 && !m.SkipsNext(1) && !m.LastSkipped.Any(), "Undo includes automatic skips and restores the victim");
+        foreach (var side in Cell.Sides)
         {
-            Check(m.Seat == 1 && m.Siege(a) && m.SiegeLeft(1) == 3 - i, "Siege budget decremented");
-            if (m.Seat == 1) Check(m.Pass(), "Leave back-to-back turn");
+            while (m.Seat == 0)
+            {
+                if (m.Board[a.x, a.y] == -1) { Pick(m, 1); Check(m.Place(a), "Rebuild after a siege"); }
+                else Check(m.Pass(), "Pass an extra turn");
+            }
             Pick(m, 1);
-            Check(m.Place(a), "Rebuild the broken piece");
-            if (m.Seat == 0) Check(m.Pass(), "Give opponent a turn");
+            Check(m.Siege(a, a + side), "Siege available beyond three attacks");
         }
-        Check(!m.Siege(a) && m.SiegeLeft(1) == 0, "Fourth siege rejected");
+        Check(m.Filled == 4 && m.TileCount(1) == 4 && m.Tray(1).Count == 21, "Four attacks spend four shapes");
 
         m = Fresh();
         Pick(m, 5);
         var end = m.Hand.Cells.OrderByDescending(p => p.x).First() + a;
+        var start = m.Hand.Cells.OrderBy(p => p.x).First() + a;
         Check(m.Place(a), "Place a five-tile target");
         Pick(m, 1);
-        Check(m.Place(end + new Cell(1, 0)), "Place adjacent to one end");
-        Pick(m, 1);
-        Check(!m.Siege(end) && m.Turn == 2 && m.SiegeLeft(1) == 3, "One tile cannot buy a five-tile siege");
+        Check(!m.Siege(end, end + new Cell(1, 0)) && m.Turn == 1, "One tile cannot remove a five-tile piece");
         Pick(m, 5);
-        Check(m.Siege(end) && m.Filled == 1 && m.Map.Scores[0] == 0, "Remove the whole shape at equal cost");
+        var left = m.Hand.Cells.OrderBy(p => p.x).First();
+        var adjacent = new Cell(end.x + 1, end.y - left.y);
+        Check(m.Siege(start, adjacent) && m.Filled == 5 && m.TileCount(0) == 0 && m.Map.Scores[0] == 0,
+            "Remove the whole shape when the attacking placement touches its opposite end");
 
-        // This seed draws A, B, C as openers in each of the first two
-        // cycles, so the protected player acts on both sides of a boundary.
-        m = new Match(new Rules { Width = 25, Height = 25, Players = 3, Rounds = 25 }, 1);
-        foreach (var pos in new[] { a, b, c }) { Pick(m, 1); Check(m.Place(pos), "Three seats build"); }
-        Check(m.Pass() && m.Pass() && m.Fortify(a) && m.Fortified(1), "Fortify A");
-        Check(m.Undo(m.Approver) && !m.Fortified(1) && m.Fortify(a), "Undo and rebuild a shield");
-        Check(m.Seat == 2 && m.Siege(a) && m.Filled == 3 && !m.Fortified(1), "Shield absorbs siege");
-        Check(m.Undo(m.Approver) && m.Fortified(1) && m.SiegeLeft(2) == 3 && !m.Protected(0), "Undo shield break");
-        Check(m.Siege(a) && m.Pass() && !m.Siege(a), "No second hit in a round after a response");
-        Check(m.Pass() && m.Fortify(a) && m.Pass() && m.Siege(a), "Shield ready next round");
-        Check(m.Seat == 1 && !m.Siege(a) && m.Protected(0), "New round cannot bypass response protection");
-        Check(m.Pass() && m.Pass() && m.Fortify(a), "Spend another turn defending");
-        Check(m.Pass() && !m.Fortify(a), "No shield stacking");
+        // Seed 1 orders the first three rounds ABC, BCA, CAB.
+        m = new Match(new Rules { Width = 25, Height = 25, Players = 3, Rounds = 25, PlagueEnabled = false }, 1);
+        Pick(m, 1);
+        Check(m.Place(a) && m.Pass() && m.Pass() && m.Pass() && m.Pass() && m.Seat == 0, "Three-seat setup");
+        Pick(m, 1);
+        Check(!m.Siege(a, b) && !m.Fortify(a, new Cell(8, 8)) && m.Fortify(a, b) && m.Fortified(1) &&
+            m.SkipsNext(0) && m.TileCount(0) == 2, "Fortify requires an adjacent placement and queues a skip");
+        Check(m.Undo(m.Approver) && !m.Fortified(1) && !m.SkipsNext(0) && m.Fortify(a, b), "Undo and replay a shield");
+        var guarded = m.Fork();
+        Check(guarded.Pass() && guarded.LastSkipped.SequenceEqual(new[] { 0 }) && guarded.Pass() && guarded.Seat == 0,
+            "Fortifying skips the owner's next scheduled turn");
+        Pick(guarded, 1);
+        Check(!guarded.Fortify(a, c), "No shield stacking");
+        Pick(m, 1);
+        Check(m.Seat == 2 && m.Siege(a, c) && m.Filled == 3 && !m.Fortified(1) && m.Board[7, 7] == 0 &&
+            m.LastSkipped.SequenceEqual(new[] { 0 }) && m.SkipsNext(2), "Shield absorbs the attack while both placements remain");
+        Check(m.Undo(m.Approver) && m.Fortified(1) && !m.SkipsNext(2) && m.SkipsNext(0) && !m.Protected(0),
+            "Undo shield break and restore a pending skip");
+        Check(m.Siege(a, c) && m.Seat == 1 && m.Protected(0), "No second hit in the same round");
+        Pick(m, 1);
+        Check(!m.Siege(a, new Cell(6, 7)), "Protected target cannot be attacked");
+
+        m = new Match(m.Setup, 1);
+        Pick(m, 1);
+        Check(m.Place(a) && m.Pass(), "Set up an end-of-round attack");
+        Pick(m, 1);
+        Check(m.Siege(a, b) && m.Round == 2 && m.Seat == 1 && m.Protected(0),
+            "Changing rounds cannot bypass protection before the victim's next turn");
+        Check(m.Pass() && m.Seat == 0 && m.Pass() && !m.Protected(0),
+            "Protection expires once the victim has had a response");
 
         m = Fresh();
         Check(!m.Reveal && m.Scout() && m.Reveal && m.Turn == 1 && m.Tray(0).Count == 24, "Scout costs a shape");
@@ -117,8 +157,12 @@ static partial class Tests
         m = new Match(new Rules { Players = 2, Rounds = 2, PlagueEnabled = false }, 9);
         Pick(m, 1); Check(m.Place(a), "Build first wall");
         Pick(m, 1); Check(m.Place(b), "Opponent shares an edge");
-        Check(m.FinalRound && !m.Siege(a) && !m.Fortify(b) && !m.Scout() && !m.Pass(), "Last round construction only");
-        Check(m.Place(new Cell(0, 0)) && m.Place(new Cell(11, 11)) && m.Finished && m.Reveal, "Match reaches showdown");
+        Check(m.FinalRound && !m.CanScout && !m.CanPass && !m.Scout() && !m.Pass(), "Last round disallows scout and pass");
+        var attack = m.Fork();
+        Check(attack.Siege(a, Beside(attack, a)) && attack.Turn == 3, "Final round permits attacking");
+        Check(m.Fortify(b, Beside(m, b)) && m.Fortified(2) && m.Turn == 3, "Final round permits fortifying");
+        Check(m.Siege(b, Beside(m, b)) && !m.Fortified(2) && m.Finished && m.Reveal && m.Turn == 4,
+            "The very last turn permits a siege without extending the match");
         Check(!m.CanUndo && !m.Undo(m.Approver), "No post-game rewinds");
     }
 
@@ -138,19 +182,23 @@ static partial class Tests
             for (int seed = 1; seed <= 10; seed++)
             {
                 var m = new Match(new Rules { Width = width, Height = width, Players = 2, PlagueEnabled = false }, seed);
-                // Repeat the original policy. Seat 2 only attacks or passes,
-                // unless a last-round placement is compulsory.
+                // Try to force a scoreless board by repeatedly removing the
+                // opponent's first available piece. Every attack leaves material.
                 while (!m.Finished)
                 {
-                    if (m.Seat == 0 || m.FinalRound) Check(Build(m), "Legal construction");
-                    else
+                    int before = m.Filled;
+                    bool moved = false;
+                    if (m.Seat == 1 && m.TileCount(0) > 0)
                     {
                         var target = Enumerable.Range(0, m.Board.Length)
                             .Select(i => new Cell(i % width, i / width)).First(p => m.Board[p.x, p.y] == 0);
-                        Check(!m.Siege(target) && m.Pass(), "Cannot erase every placement");
+                        if (Contact(m, target) is Cell anchor) moved = m.Siege(target, anchor);
+                        if (!moved && m.CanPass) moved = m.Pass();
                     }
+                    Check(moved || Build(m), "Legal construction or siege");
+                    Check(m.Filled >= before, "A siege cannot reduce total player material");
                 }
-                Check(m.Filled > 0 && m.Map.Scores.Sum() > 0 && m.SiegeLeft(1) == 3, "Forced scoreless draw defeated");
+                Check(m.Filled > 0 && m.Map.Scores.Sum() > 0, "Forced scoreless draw defeated");
             }
         var small = new Match(new Rules { Width = 4, Height = 4, PlagueEnabled = false, Players = 16 }, 225);
         for (int i = 0; i < 16; i++)
@@ -207,7 +255,7 @@ static partial class Tests
                         int turn = m.Turn, actor = m.Seat;
                         Check(moves[actor] == turn / count, "Rotating starter");
                         Check(m.Bag.Count == m.Setup.Deal - moves[actor] && m.Filled < m.Board.Length, "Nobody skipped");
-                        Check(!m.Place(new Cell(-1, 0)) && !m.Siege(new Cell(-1, 0)), "Out of bounds");
+                        Check(!m.Place(new Cell(-1, 0)) && !m.Siege(new Cell(-1, 0), Cell.zero), "Out of bounds");
                         int empty = m.Filled;
                         var shape = m.Footprint;
                         Check(shape.Cells.Length >= 1 && shape.Cells.Length <= 5, "Piece size");
@@ -233,14 +281,14 @@ static partial class Tests
                         }
                         moves[actor]++;
                         Check(m.Turn == turn + 1 && m.Tray(actor).Count == m.Setup.Deal - moves[actor], "One action per turn");
-                        Check(m.Map.Combined + m.Map.Plagued * Unit <= m.Board.Length * Unit, "Score cap");
+                        Check(m.Map.Combined + m.Map.PlagueScore <= m.Board.Length * Unit, "Score cap");
                         Check(m.Map.Plagued == m.Board.Cast<int>().Count(x => x == Plague.Black), "Black count matches board");
                         Check(enabled == (m.LastGrowth != Plague.Growth.None), "Plague follows match setting");
-                        int assigned = m.Map.Owner.Cast<int>().Count(x => x >= 0) + m.Map.SharedBy.Cast<int>().Count(mask => mask != 0);
-                        Check(m.Map.Scores.Sum() == assigned * Unit, "Map matches exact scores");
+                        int assigned = m.Map.Owner.Cast<int>().Count(x => x != -1) + m.Map.SharedBy.Cast<int>().Count(mask => mask != 0);
+                        Check(m.Map.Scores.Sum() + m.Map.PlagueScore == assigned * Unit, "Map matches exact scores");
                     }
                     Check(m.Remaining == 0 && moves.All(k => k == m.Setup.Deal), "Everyone got all their turns");
-                    Check(!m.Place(new Cell(0, 0)) && !m.Siege(new Cell(0, 0)), "Final board locked");
+                    Check(!m.Place(new Cell(0, 0)) && !m.Siege(Cell.zero, Cell.zero) && !m.Fortify(Cell.zero, Cell.zero), "Final board locked");
                     Check(!m.CanUndo, "Final turn locked");
                 }
     }
@@ -281,7 +329,7 @@ static partial class Tests
         Tap(1526, 563); Tap(1265, 239); Check(m.Selected == 9, "Tray navigation");
         Frame("E"); Frame("F"); var hand = m.Hand;
         Tap(788, 443); Check(m.Turn == 1 && m.Filled == hand.Cells.Length, "Click to place");
-        Frame("", 788, 443, remove: true); Check(m.Turn == 1 && m.Filled > 0, "Right-click cannot bypass siege limits");
+        Frame("", 788, 443, remove: true); Check(m.Turn == 1 && m.Filled > 0, "Right-click alone cannot commit a siege");
         Frame("U"); Frame("U"); Check(m.Turn == 1, "Shortcut cannot self-approve");
         Tap(608, 567); Check(m.Turn == 1, "Decline undo");
         Frame("Undo"); Tap(901, 570);
@@ -307,7 +355,7 @@ static partial class Tests
         Frame("Enter");
         int first = app.Game.OpeningSeat;
         Frame("P"); Frame("T"); Frame("X"); Frame("G");
-        Check(app.Game.Turn == 0 && !app.Game.Reveal, "No non-build shortcuts in final round");
+        Check(app.Game.Turn == 0 && !app.Game.Reveal, "No pass, scout or targetless tactics in final round");
         for (int i = 0; i < 16; i++) Tap(516 + 181 * (i % 4), 171 + 181 * (i / 4));
         Check(app.Game.Finished && app.Game.PlayersWin && app.Game.Map.Plagued == 0, "UI fills crowded classic board");
         Tap(1020, 783);
@@ -315,14 +363,18 @@ static partial class Tests
         app = new Table(canvas) { Seed = 312 };
         app.Options.Players = 2;
         app.Options.Rounds = 10;
+        app.Options.PlagueEnabled = false;
         Frame("Enter");
         m = app.Game;
         Pick(m, 1); Tap(765, 420);
         Pick(m, 1); Tap(811, 420);
-        Frame("G"); Tap(811, 420);
+        Pick(m, 1); Frame("G"); Tap(811, 420);
+        Check(m.Turn == 2 && !m.Fortified(2), "Fortify waits for placement");
+        Tap(856, 420);
         Check(m.Fortified(2) && m.Turn == 3, "Fortify through the board");
-        Frame("X"); Frame("1"); Tap(811, 420);
-        Check(m.Turn == 4 && m.Filled == 2 && !m.Fortified(2) && m.SiegeLeft(m.OpeningSeat) == 2, "Aim, change shape, then break shield");
+        Pick(m, 1); Frame("X"); Tap(811, 420); Tap(811, 465);
+        Check(m.Turn == 6 && m.Filled == 4 && !m.Fortified(2) && m.LastSkipped.Count == 2,
+            "Break shield with adjacent shape and skip both builders' next slots");
         app = new Table(canvas) { Seed = 312 };
         app.Options.Width = 64; app.Options.Height = 64; app.Options.Players = 16;
         Frame("Enter"); Frame();
@@ -338,7 +390,7 @@ static partial class Tests
     {
         if (args.Contains("--plague")) { PlagueSimulation.Run(args.Contains("--holdout"), args.Contains("--longest")); return; }
         if (args.Contains("--balance")) { Balance.Run(args.Contains("--compare"), args.Contains("--holdout")); return; }
-        Score(); Combat(); Exploits(); Rounds(); Outbreaks(); Forks(); UI();
+        Score(); BlackTerritory(); Combat(); Exploits(); Rounds(); Outbreaks(); Forks(); UI();
         Console.WriteLine($"{checks:N0} assertions passed, including 180 full matches, scoring fixtures and UI checks.");
     }
 }

@@ -7,13 +7,21 @@ namespace Strategio
     // square votes once. Tied leaders share empty cells and keep their own tiles.
     public sealed class Territory
     {
-        // The least common multiple of 1..16 makes every possible split exact.
-        public const long Unit = 720720;
+        // Up to 16 players and the Plague can share a region. LCM(1..17)
+        // keeps every split exact, including the final comparison on a tie.
+        public const long Unit = 12252240;
         public readonly long[] Scores;
+        // Physical black squares count for growth and board capacity. The
+        // Plague's victory score also includes any empty territory it wins.
         public readonly int Plagued;
-        public readonly long Combined;
+        public readonly long Combined, PlagueScore;
+        // The Plague has bit 1 << players in shared regions and uses
+        // Plague.Black in Owner for its tiles and outright territory.
         public readonly int[,] SharedBy;
-        public string Points(int seat) => (Scores[seat] / (decimal)Unit).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        static string Format(long score) => (score / (decimal)Unit).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        public string Points(int seat) => Format(Scores[seat]);
+        public string CombinedPoints => Format(Combined);
+        public string PlaguePoints => Format(PlagueScore);
         public readonly int[,] Owner;
         public readonly bool[,] Enclosed, Occupied;
 
@@ -30,17 +38,17 @@ namespace Strategio
             bool Border(int x, int y) => x == 0 || y == 0 || x == w - 1 || y == h - 1;
             void Flood(int x, int y)
             {
-                // Black tiles neither close walls nor vote for territory.
-                if (seats[x, y] >= 0 || outside[x, y]) return;
+                if (Occupied[x, y] || outside[x, y]) return;
                 outside[x, y] = true;
                 queue.Enqueue(new Cell(x, y));
             }
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
                 {
-                    if (seats[x, y] == Plague.Black) Plagued++;
-                    Occupied[x, y] = seats[x, y] >= 0;
-                    Owner[x, y] = -1;
+                    bool black = seats[x, y] == Plague.Black;
+                    if (black) Plagued++;
+                    Occupied[x, y] = black || seats[x, y] >= 0;
+                    Owner[x, y] = black ? Plague.Black : -1;
                     if (Border(x, y)) Flood(x, y);
                 }
             while (queue.Count > 0)
@@ -53,6 +61,8 @@ namespace Strategio
                 }
             }
 
+            // Count every black tile exactly once, even inside a rival wall.
+            PlagueScore = Plagued * Unit;
             void Award(int x, int y, int seat)
             {
                 Owner[x, y] = seat;
@@ -64,21 +74,21 @@ namespace Strategio
                     if (outside[x, y]) continue;
                     bool exposed = Occupied[x, y] && (Border(x, y) || outside[x - 1, y] ||
                         outside[x + 1, y] || outside[x, y - 1] || outside[x, y + 1]);
-                    if (exposed) Award(x, y, seats[x, y]);
-                    else Enclosed[x, y] = true;
+                    if (!exposed) Enclosed[x, y] = true;
+                    else if (seats[x, y] >= 0) Award(x, y, seats[x, y]);
                 }
 
             var visited = new bool[w, h];
             var region = new List<Cell>();
             var boundary = new HashSet<Cell>();
-            var votes = new int[players];
+            var votes = new int[players + (Plagued > 0 ? 1 : 0)];
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
                 {
                     if (!Enclosed[x, y] || visited[x, y]) continue;
                     region.Clear();
                     boundary.Clear();
-                    Array.Clear(votes, 0, players);
+                    Array.Clear(votes, 0, votes.Length);
                     queue.Enqueue(new Cell(x, y));
                     visited[x, y] = true;
                     while (queue.Count > 0)
@@ -96,14 +106,17 @@ namespace Strategio
                                 queue.Enqueue(q);
                             }
                             else if (Occupied[q.x, q.y] && boundary.Add(q))
-                                votes[seats[q.x, q.y]]++;
+                            {
+                                int voter = seats[q.x, q.y];
+                                votes[voter == Plague.Black ? players : voter]++;
+                            }
                         }
                     }
                     int best = 0;
                     foreach (int count in votes) best = Math.Max(best, count);
                     if (best == 0) continue;
                     int leaders = 0, mask = 0, leader = -1;
-                    for (int i = 0; i < players; i++)
+                    for (int i = 0; i < votes.Length; i++)
                         if (votes[i] == best)
                         {
                             leaders++;
@@ -119,10 +132,16 @@ namespace Strategio
                         {
                             if (votes[seat] == best) Award(p.x, p.y, seat);
                         }
+                        else if (leaders == 1 && leader == players)
+                        {
+                            Owner[p.x, p.y] = Plague.Black;
+                            PlagueScore += Unit;
+                        }
                         else if (leaders == 1) Award(p.x, p.y, leader);
                         else
                         {
                             SharedBy[p.x, p.y] = mask;
+                            if ((mask & (1 << players)) != 0) PlagueScore += Unit / leaders;
                             for (int i = 0; i < players; i++)
                                 if (votes[i] == best) Scores[i] += Unit / leaders;
                         }

@@ -1,5 +1,7 @@
 # Plague balance in Strategio 3.1
 
+> Historical results for version 3.1. Version 4 caps outbreaks at three tiles, gives black pieces territory, and makes attacks and shields consume a placement and the next turn. Use the [current measurement script](../Training/README.md#checkpoints-and-benchmarks) to evaluate a version 4 policy.
+
 ## Why the Plague won more often on wide boards
 
 Automatic games give both sides roughly the same number of turns per unit of area. A larger board does leave more room to spread. With the step 29,000 policy playing both seats, ordinary Plague spreads on 20 × 20 boards had about 42 possible contact squares on average, up from 16 on 12 × 12. Even on 12 × 12, though, an entire game averaged fewer than 0.02 stalled draws in the independent comparison below.
