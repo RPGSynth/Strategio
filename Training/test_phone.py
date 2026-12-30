@@ -51,9 +51,41 @@ class PhoneTests(unittest.TestCase):
         duel = self.call("start", width=10, height=8, plague=False)
         self.assertFalse(duel["state"]["plague"])
         self.assertEqual(0, duel["state"]["black"])
+        self.call("next", expected=409, revision=duel["revision"])
         other = self.call("start", width=8, height=9, plague=True, revision=duel["revision"])
         self.assertTrue(other["state"]["plague"])
         self.assertNotEqual(other["revision"], duel["revision"])
+
+    def test_spectator_steps(self):
+        revision = None
+        for plague in (False, True):
+            with self.subTest(plague=plague):
+                duel = self.call("start", width=8, height=8, plague=plague, watch=True, revision=revision)
+                self.assertEqual(duel["state"]["turn"], 0)
+                self.assertEqual(duel["state"]["scores"], [0, 0])
+                self.call("move", expected=409, revision=duel["revision"], slot=0, kind=0, transform=0, x=0, y=0)
+                self.assertEqual(self.call("status"), duel)
+                seats = set()
+                while True:
+                    state, revision = duel["state"], duel["revision"]
+                    self.assertTrue(state["watch"])
+                    self.assertEqual(state["plague"], plague)
+                    self.assertEqual(len(state["scores"]), 2)
+                    self.assertEqual(len(state["territory"]), 64)
+                    self.assertEqual(state["replies"], [])
+                    if state["finished"]:
+                        break
+                    seats.add(state["seat"])
+                    duel = self.call("next", revision=revision)
+                    self.assertEqual(duel["state"]["turn"], state["turn"] + 1)
+                    self.assertEqual(duel["state"]["lastMove"]["seat"], state["seat"])
+                    self.assertNotEqual(duel["revision"], revision)
+                    self.call("next", expected=409, revision=revision)
+                    self.assertEqual(self.call("status"), duel)
+                self.assertEqual(seats, {0, 1})
+                self.assertEqual(state["black"] > 0, plague)
+                self.call("next", expected=409, revision=revision)
+                self.assertEqual(self.call("status"), duel)
 
     def test_move_sync_and_refresh(self):
         duel = self.call("start", width=8, height=8, plague=True)

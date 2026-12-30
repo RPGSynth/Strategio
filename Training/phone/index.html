@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#091522">
   <meta name="referrer" content="no-referrer">
-  <title>Strategio · Champion duel</title>
+  <title>Strategio · AI matches</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/board.js"></script>
@@ -20,7 +20,7 @@
 </header>
 <section class="panel unlock" id="locked">
   <h1 id="gateTitle">Connecting…</h1>
-  <p id="gateText">Loading the best saved opponent.</p>
+  <p id="gateText">Loading the best saved policy.</p>
   <form hidden id="unlock"><label for="key">Private game key</label>
     <input id="key" type="password" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Paste key or full link">
     <button class="gold">Connect</button></form>
@@ -38,7 +38,7 @@
     </div>
   </div>
   <div class="panel setup">
-    <div class="row apart"><h2>New duel</h2><span class="overline muted">1 vs 1</span></div>
+    <div class="row apart"><h2>New game</h2><span class="overline muted">1 vs 1</span></div>
     <div class="dimensions">
       <div><label for="width">Columns</label><div class="stepper">
         <button data-field="width" data-dir="-1" aria-label="Fewer columns">−</button>
@@ -57,7 +57,8 @@
     </button>
     <div id="conditions"></div>
     <button class="gold" id="resume" hidden>Resume duel</button>
-    <button class="gold" id="start">Play Crimson <span data-icon="arrow"></span></button>
+    <button class="gold" id="watch" data-icon="play">Watch AI vs AI</button>
+    <button id="start">Play against Crimson <span data-icon="arrow"></span></button>
   </div>
   <div class="panel training">
     <div class="row apart"><h2>Self-play</h2><small id="status">Connecting</small></div>
@@ -70,7 +71,7 @@
 <section id="match" hidden>
   <div class="gamebar row apart">
     <button class="link" id="back" data-icon="back">Dashboard</button>
-    <span id="round"></span>
+    <span id="round" aria-live="off"></span>
     <button class="link" id="zoom" data-icon="zoom">Zoom</button>
   </div>
   <div class="arena">
@@ -81,6 +82,18 @@
     </div>
     <div class="tools">
       <div id="turnBar" class="row apart"><strong id="turn"></strong><small id="handStatus"></small></div>
+      <div id="spectator" hidden>
+        <div class="timeline" aria-hidden="true"><div id="progress"></div></div>
+        <div class="playback">
+          <button class="gold" id="toggleRun">Pause</button>
+          <button id="step">Step</button>
+          <button id="pace" aria-label="Change playback speed">1×</button>
+        </div>
+        <div class="row apart views">
+          <button class="link" id="view">Show territory</button>
+          <small id="combined"></small>
+        </div>
+      </div>
       <div id="controls">
         <div id="tray" role="group" aria-label="Choose a piece"></div>
         <div class="actions">

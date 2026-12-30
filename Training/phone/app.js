@@ -1,6 +1,8 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const icons = {
+  play:"M6 4l13 8L6 20z",
+  pause:"M6 4h3v16H6z M15 4h3v16h-3z",
   crown:"M3 6l5 4 4-7 4 7 5-4-2 12H5z M6 21h12",
   arrow:"M3 12h17m-7-7 7 7-7 7",
   back:"M20 12H4m7-7-7 7 7 7",
@@ -24,8 +26,10 @@ const store = (k,v) => {try{localStorage.setItem("duel."+k,v)}catch{}};
 const fragment = location.hash.slice(1);
 
 let key = fragment || read("key") || "";
-const client = read("client") || Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,"0")).join("");
-store("client",client);
+const autoWatch=new URLSearchParams(location.search).get("watch")==="1";
+const clientKey=autoWatch?"watchClient":"client";
+const client = read(clientKey) || Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,"0")).join("");
+store(clientKey,client);
 let game, policy, revision, busy = false, inGame = false, connected = false;
 let slot = 0, transform = 0, kind = 0, aim = null, map = false, zoom = false, toastTimer;
 const labels = ["Place piece","Siege","Fortify","Pass","Scout"];
@@ -48,11 +52,13 @@ function dialog(title, html, label="Got it", confirm=null) {
   byId("approve",label || "");
   visible("approve",!!label);
   $("approve").onclick=()=>{$("modal").close();if(confirm) confirm()};
+  clearTimeout(timer);
   $("modal").showModal();
 }
 $("close").onclick=()=>$("modal").close();
 $("help").onclick=()=>dialog("How to play",
-  "<p><strong>You play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Confirm with Place piece. Each action spends a shape.</p>"+
+  "<p><strong>Watch AI vs AI.</strong> Azure and Crimson both use the best loaded policy. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
+  "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Confirm with Place piece. Each action spends a shape.</p>"+
   "<p><strong>Win territory.</strong> Exposed tiles earn one point. Block every horizontal and vertical route to the edge. The player with more distinct boundary tiles claims the empty squares and keeps their own enclosed pieces. Tied leaders split the space.</p>"+
   "<p><strong>The Plague.</strong> Black squares are permanent. They spread after every turn, with a 5% chance to jump. They never score for you or help seal a wall. Beat the black count together, then outscore Crimson. The Plague wins equal totals. When the players beat it but tie each other, they share first place.</p>"+
   "<p><strong>Intelligence.</strong> You see tile counts. Scout to reveal exact scores for one turn. Crimson knows both scores for free. Everyone must build in the final round.</p>"+
@@ -89,14 +95,15 @@ function stats(data) {
 async function request(op, params={}, enter=false) {
   if(busy)return;
   busy=true;
+  clearTimeout(timer);
   const old=policy?.step;
-  document.body.classList.add("busy");
+  if(op!=="next")document.body.classList.add("busy");
   if(op==="move"||op==="start"||op==="endScout")byId("feedback","Crimson is thinking…");
   try{
     const data=await post(op,params);
     connected=true;
     store("key",key);
-    if (location.hash) history.replaceState(null,"",location.pathname);
+    if (location.hash) history.replaceState(null,"",location.pathname+location.search);
     stats(data);
     const changed=revision!==data.revision;
     revision=data.revision;
@@ -107,23 +114,25 @@ async function request(op, params={}, enter=false) {
       if(inGame && game) {if(changed)resetSelection();render()}
       else showLobby();
     }else if(game && (enter || inGame || op==="move" || op==="endScout")){
-      resetSelection();
-      if(op==="start")setZoom(false);
+      if(op!=="next")resetSelection();
+      if(op==="start"){running=true;setZoom(false)}
       showMatch();
     }else showLobby();
   }catch(e){
-    if(inGame&&game)paint();
+    if(inGame&&game){if(game.watch){running=false;showWatch(game)}paint()}
     const msg=e.name==="TimeoutError" || e instanceof TypeError ? "Can't reach the game. Check your connection and sync." : e.message;
     if(!connected)blocked(msg);
     else toast(msg);
   }finally{
     busy=false;
     document.body.classList.remove("busy");
+    schedule();
   }
 }
-function connect() {
+async function connect() {
   if(!/^[a-zA-Z0-9_-]{32}$/.test(key))return blocked();
-  request("status",{},read("playing")==="yes");
+  await request("status",{},autoWatch||read("playing")==="yes");
+  if(connected && autoWatch && !game)start(+$("width").value,+$("height").value,prefersPlague(),true);
 }
 $("unlock").onsubmit=e=>{
   e.preventDefault();
@@ -160,7 +169,7 @@ function dimensions() {
   const rounds=Math.max(prefersPlague()?4:7,Math.round(.06*area));
   // Match uses nearest-even rounding for exact half rounds.
   const deal=(area*6%200===50 && rounds> (prefersPlague()?4:7))?rounds-1:rounds;
-  $("conditions").innerHTML="<strong>"+deal+" rounds</strong> · "+(prefersPlague()?"Beat the Plague together, then beat Crimson.":"Highest territory score wins.");
+  $("conditions").innerHTML="<strong>"+deal+" rounds</strong> · "+(prefersPlague()?"Combined points must beat the Plague.":"Highest territory score wins.");
   if(!inGame)art();
 }
 for(const id of ["width","height"]){
@@ -181,23 +190,26 @@ $("plague").onclick=()=>{
 };
 function showLobby() {
   inGame=false;
+  clearTimeout(timer);
+  document.body.classList.remove("watching");
   store("playing","no");
   visible("lobby",true); visible("match",false); visible("sync",false);
   visible("resume",!!game);
-  byId("resume",game?.finished?"Review result":"Resume duel");
-  $("start").classList.toggle("gold",!game);
+  byId("resume",game?.finished?"Review result":game?.watch?"Resume AI match":"Resume duel");
   dimensions();
   window.scrollTo(0,0);
 }
-$("home").onclick=$("back").onclick=()=>{if(connected&&!busy)showLobby()};
-function start(width,height,plague) { request("start",{width,height,plague},true) }
-$("start").onclick=()=>{
+$("home").onclick=$("back").onclick=()=>{if(connected&&(!busy||game?.watch))showLobby()};
+function start(width,height,plague,watch=false) { request("start",{width,height,plague,watch},true) }
+function begin(watch){
   dimensions();
-  const go=()=>start(+$("width").value,+$("height").value,prefersPlague());
-  if(game&&!game.finished)dialog("Replace duel?","Your unfinished game will end.","Start new duel",go);
+  const go=()=>start(+$("width").value,+$("height").value,prefersPlague(),watch);
+  if(game&&!game.finished && !game.watch)dialog("Replace duel?","Your unfinished game will end.","Start new game",go);
   else go();
 };
-$("resume").onclick=()=>request("status",{},true);
+$("watch").onclick=()=>begin(true);
+$("start").onclick=()=>begin(false);
+$("resume").onclick=()=>{running=true;request("status",{},true)};
 function resetSelection() {
   slot=Math.max(0,game.selectedSlot);
   transform=Math.max(0,game.selectedTransform);
@@ -260,7 +272,9 @@ function paint(){
   visible("cancel",kind!==0);
   const msg=$("feedback");
   msg.className="feedback";
-  if(game.finished||game.scouting){
+  if(game.watch){
+    msg.textContent=reportMove(game);
+  }else if(game.finished||game.scouting){
     msg.textContent=map?"Stars score territory. Stripes split it. Crosses score zero.":"Showing pieces and shields.";
   }else if(aim){
     msg.classList.add(ready?"good":"warn");
@@ -271,7 +285,7 @@ function paint(){
   }
 }
 function drawTray(){
-  if(!inGame||game.finished||game.scouting)return;
+  if(!inGame||game.watch||game.finished||game.scouting)return;
   const tray=$("tray");
   for(const [i,b] of [...tray.children].entries()){
     b.classList.toggle("selected",slot===i);
@@ -288,7 +302,7 @@ function setZoom(next){
 }
 $("zoom").onclick=()=>setZoom(!zoom);
 $("board").onclick=event=>{
-  if(busy||game.finished||game.scouting)return;
+  if(busy||game.watch||game.finished||game.scouting)return;
   const p=DuelBoard.hit($("board"),event);
   if(p){aim=p;paint()}
 };
@@ -300,17 +314,69 @@ function configure(){
   $("tactics").disabled=game.finalRound;
   byId("handStatus",game.finalRound?"Final round · build only":game.tray.length+(game.tray.length===1?" piece left":" pieces left"));
 }
+const paces=[1,2,4,0.5];
+let pace=paces.includes(+read("pace"))?+read("pace"):1;
+let running=true, timer;
+const seatName=seat=>seat===0?"Azure":"Crimson";
+function reportMove(g) {
+  const m=g.lastMove;
+  if(!m)return seatName(g.seat)+" opens this game.";
+  const move=["placed "+m.cells.length+(m.cells.length===1?" tile":" tiles"),"besieged a piece","fortified a piece","passed"][m.kind];
+  return seatName(m.seat)+" "+move+"."+(g.plague && g.lastBlack.length?"  Plague +"+g.lastBlack.length:"");
+}
+function showWatch(g){
+  const done=g.finished;
+  const result={human:"Azure wins",ai:"Crimson wins",plague:"The Plague wins",shared:"Shared victory"};
+  byId("turn",done?result[g.winner]:seatName(g.seat)+(running?" to move":" · paused"));
+  byId("handStatus","Move "+g.turn+" / "+g.total);
+  $("progress").style.width=(100*g.turn/g.total)+"%";
+  $("toggleRun").innerHTML=icon(running?"pause":"play")+(running?(done?"Hold":"Pause"):"Resume");
+  byId("step",done?"New game":"Step");
+  byId("pace",pace+"×");
+  $("pace").title="Playback speed "+pace+"×";
+  byId("view",map?"Show pieces":"Show territory");
+  const sum=g.scores[0]+g.scores[1];
+  byId("combined",g.plague?"Team "+fmt(sum)+" · Plague "+g.black:g.width+" × "+g.height+" · Classic");
+  byId("version","Both AIs · "+fmt(policy.step));
+  byId("last",done?(running?"Next match starts in a few seconds.":"Match over. Tap New game to watch another."):
+    "AI vs AI · "+g.width+" × "+g.height+" · "+(g.plague?"Plague on":"Classic"));
+  if(!done)$("scores").children[g.seat].classList.add("moving");
+}
+function schedule(){
+  clearTimeout(timer);
+  if(!connected || !inGame || !game?.watch || !running || busy || document.hidden || $("modal").open)return;
+  timer=setTimeout(()=>{
+    if(game.finished)start(game.width,game.height,game.plague,true);
+    else request("next");
+  },game.finished?8000:1500/pace);
+}
+$("toggleRun").onclick=()=>{running=!running;showWatch(game);schedule()};
+$("step").onclick=()=>{
+  if(game.finished)start(game.width,game.height,game.plague,true);
+  else {running=false;showWatch(game);request("next")}
+};
+$("pace").onclick=()=>{
+  pace=paces[(paces.indexOf(pace)+1)%paces.length];
+  store("pace",String(pace));showWatch(game);schedule();
+};
+$("view").onclick=()=>{map=!map;showWatch(game);paint()};
+document.addEventListener("visibilitychange",schedule);
+$("modal").addEventListener("close",schedule);
 function render(){
   const g=game;
   byId("round","Round "+g.round+" / "+g.rounds);
   const scores=g.scores||g.tiles;
   const stat=(seat,name,val,label)=>'<div><b><i class="gem '+seat+'"></i>'+name+'</b><small>'+fmt(val)+' '+(val===1?label.slice(0,-1):label)+'</small></div>';
   const type=g.scores?"points":"tiles";
-  $("scores").innerHTML=stat("blue","You",scores[0],type)+stat("red","Crimson",scores[1],type)+(g.plague?stat("black","Plague",g.black,"points"):"");
+  $("scores").innerHTML=stat("blue",g.watch?"Azure":"You",scores[0],type)+stat("red","Crimson",scores[1],type)+(g.plague?stat("black","Plague",g.black,"points"):"");
   $("board").style.aspectRatio=g.width+" / "+g.height;
   $("board").style.setProperty("--ratio",g.width/g.height);
   const end=g.scouting||g.finished;
-  visible("controls",!end); visible("outcome",end);
+  document.body.classList.toggle("watching",g.watch);
+  visible("controls",!end&&!g.watch); visible("outcome",end&&!g.watch);
+  visible("spectator",g.watch);
+  $("board").setAttribute("aria-label",g.watch?"AI vs AI game board":"Game board. Tap a square to preview.");
+  if(g.watch){showWatch(g);paint();return}
   const replies=g.replies||[];
   const moveName=m=>["built "+m.cells.length+(m.cells.length===1?" tile":" tiles"),"attacked","fortified","passed","scouted"][m.kind];
   byId("last",replies.length?"Crimson "+replies.map(moveName).join(", then ")+".":g.finished?"Match complete.":g.scouting?"Scouting spends your selected piece.":g.turn===0?"You open this duel.":"You open the next round and play again.");

@@ -1,6 +1,7 @@
 """Exercise the phone protocol with the shared game and real candidate encoding."""
 import base64
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -10,6 +11,7 @@ import unittest
 class PhoneEngineTests(unittest.TestCase):
     def setUp(self):
         dll = Path(__file__).parent / "bin" / "Release" / "net8.0" / "PhoneEngine.dll"
+        dll = os.environ.get("PHONE_ENGINE_DLL", dll)
         self.worker = subprocess.Popen(["dotnet", str(dll)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        text=True, encoding="utf-8")
 
@@ -84,6 +86,37 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertEqual(revealed["turn"], hidden["turn"])
         self.assertIsNone(hidden["scores"])
         self.assertIsNone(hidden["territory"])
+
+    def test_watch(self):
+        for seed in range(4):
+            state = self.send("start", width=8, height=9, plague=seed < 2, seed=seed, side=20, k=24, watch=True)
+            seats = set()
+            while True:
+                self.assertTrue(state["watch"])
+                self.assertFalse(state["scouting"])
+                self.assertEqual(len(state["territory"]), 72)
+                self.assertEqual(state["scores"], [state["territory"].count(i) + state["territory"].count(2)/2
+                                                   for i in (0, 1)])
+                if state["finished"]:
+                    break
+                seats.add(state["seat"])
+                self.assertIn("error", self.send("move", slot=0, kind=4))
+                self.assertIn("error", self.send("move", slot=0, kind=0, x=0, y=0))
+                self.assertIn("error", self.send("endScout"))
+                self.assertIn("error", self.send("choose", index=0))
+                previous = state
+                state = self.ai(state)
+                self.assertEqual(state["lastMove"]["seat"], previous["seat"])
+                self.assertEqual(state["turn"], previous["turn"] + 1)
+            self.assertEqual(seats, {0, 1})
+            a, b = state["scores"]
+            winner = ("plague" if state["plague"] and a+b <= state["black"] else
+                      "shared" if a == b else "human" if a > b else "ai")
+            self.assertEqual(state["winner"], winner)
+        normal = self.start(0)
+        self.assertFalse(normal["watch"])
+        self.assertIsNone(normal["scores"])
+        self.assertIsNone(normal["territory"])
 
     def test_matches(self):
         openers, actions, winners = set(), set(), set()

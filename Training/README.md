@@ -33,7 +33,7 @@ The [local dashboard](http://127.0.0.1:8756/) works while training runs. It show
 
 Use a different directory to start from scratch. Increase the lifetime target to keep training a completed network. A batch can cross the game target by up to one game per actor. No scheduled tasks are installed.
 
-## Play the best policy on a phone
+## Watch or play the best policy on a phone
 
 Run a benchmark first so the training directory contains `best.pt`. The game server uses the same Python environment with one extra dependency. From the repository root on Windows, these commands start a local game and print your private address.
 
@@ -52,7 +52,9 @@ For remote play, start the game with the optional [Cloudflare Quick Tunnel](http
 
 Open the **entire link**, including its private key, on the phone. Keep it private. Anyone with the key can play and see the dashboard. The address can take several minutes to resolve. If the browser opens the locked screen, paste the full link into the key box. The browser removes the key from the address bar after connecting and stores it on that device. The public page contains only the game interface. Game requests require the key, and the server has no routes for downloads, training controls, or weights.
 
-- Choose each side from 8 to 20, switch the Plague on or off, then press **Play Crimson**. The first player is randomized. Tap a shape, rotate or flip it, tap the board to preview, then confirm. Tactics include Scout, which spends a shape to show both exact scores. The AI sees the scores for free.
+- Press **Watch AI vs AI** to watch the best loaded policy play both sides. Azure and Crimson play a dedicated game on the PC at a pace you control. The trainer continues independently. See exact scores throughout a match, switch between the board and territory map, pause, advance one move or cycle playback from 0.5× to 4×. The game pauses when the page is hidden. After the result, the next match uses the same dimensions and Plague setting with a fresh deal and the latest benchmark leader. Press **Hold** to keep the result.
+- Run `.\Training\Phone.ps1 -Mode Link -Watch` to print a private link that starts self-play automatically. In the dashboard, change board dimensions and Plague mode, then tap **Watch AI vs AI** again to start with those settings.
+- For a human duel, choose each side from 8 to 20, switch the Plague on or off, then press **Play against Crimson**. The first player is randomized. Tap a shape, rotate or flip it, tap the board to preview, then confirm. Tactics include Scout, which spends a shape to show both exact scores. The AI sees the scores for free.
 - **Refresh policy** loads the highest benchmark scorer from `best.pt` without resetting the match. The next computer move uses the loaded weights. A new duel also reloads the leader. All sessions on this server share that policy. Crimson ranks up to 96 sampled legal actions with a single CPU policy evaluation. The displayed benchmark is the trainer's credit against its fixed random builder, with half credit for shared wins.
 - **Sync** recovers the current position if a connection drops. The last eight browser sessions are held in memory. Restarting the server clears them and rotates the key. It also changes the address for remote play.
 - To close the game and tunnel, use `.\Training\Phone.ps1 -Mode Stop`. This leaves the trainer running. The server ends automatically after 12 hours by default. Set `-Hours` from 1 to 48 at launch. The PC must stay awake and connected. The game also works with a finished run.

@@ -4,7 +4,7 @@ using Strategio;
 namespace SelfPlay;
 
 // One worker per match. Only the server sees the private neural observation.
-// Clients receive the same public tile counts as the tabletop player.
+// Spectators see scores throughout play. Human duels follow tabletop scouting rules.
 sealed class Duel
 {
     const int Human = 0, Ai = 1;
@@ -12,6 +12,8 @@ sealed class Duel
     Node candidates;
     Random rng;
     int side, k;
+    bool watch;
+    bool AiTurn => watch || game.Seat == Ai;
     readonly int[] deal = new int[21];
     object lastMove;
 
@@ -20,7 +22,7 @@ sealed class Duel
     // Nullable fields distinguish a missing argument from a legitimate zero.
     internal sealed record Request(
         string op, int? width, int? height, bool? plague, int? seed, int? side, int? k,
-        int? slot, int? transform, int? x, int? y, int? kind, int? index);
+        int? slot, int? transform, int? x, int? y, int? kind, int? index, bool watch = false);
 
     public object Handle(Request request)
     {
@@ -39,6 +41,7 @@ sealed class Duel
         switch (request.op)
         {
             case "move":
+                if (watch) return Error("Both seats are controlled by the AI.");
                 if (game.Seat != Human) return Error("Wait for Crimson to play.");
                 if (request.kind is not (>= 0 and <= 4)) return Error("Unknown action.");
                 if (request.slot is not int slot || (uint)slot >= game.Bag.Count) return Error("Select a shape in your tray.");
@@ -46,10 +49,10 @@ sealed class Duel
                 if (request.kind <= 2 && (request.x == null || request.y == null)) return Error("Select a square.");
                 return Apply(new Choice(slot, request.transform ?? 0, request.x ?? 0, request.y ?? 0, request.kind.Value));
             case "observe":
-                if (game.Seat != Ai) return Error("It is your turn.");
+                if (!AiTurn) return Error("It is your turn.");
                 return Observe();
             case "choose":
-                if (game.Seat != Ai || candidates == null) return Error("No pending AI decision.");
+                if (!AiTurn || candidates == null) return Error("No pending AI decision.");
                 if (request.index is not int index || (uint)index >= candidates.Count) return Error("Invalid AI selection.");
                 return Apply(candidates.Choices[index]);
             default:
@@ -68,6 +71,7 @@ sealed class Duel
             request.k is not (>= 4 and <= 256)) return Error("Invalid policy dimensions.");
         side = size;
         k = request.k.Value;
+        watch = request.watch;
         game = new Match(rules, seed, Match.DrawOpeningSeat(seed, 2));
         candidates = null;
         lastMove = null;
@@ -113,7 +117,8 @@ sealed class Duel
     {
         int width = game.Setup.Width, height = game.Setup.Height;
         int[] board = new int[width * height], ids = new int[board.Length];
-        int[] territory = game.Reveal ? new int[board.Length] : null;
+        bool reveal = watch || game.Reveal;
+        int[] territory = reveal ? new int[board.Length] : null;
         var shields = new HashSet<int>();
         for (int i = 0; i < board.Length; i++)
         {
@@ -121,16 +126,16 @@ sealed class Duel
             board[i] = game.Board[x, y];
             ids[i] = game.PieceId[x, y];
             if (game.Fortified(ids[i])) shields.Add(ids[i]);
-            if (game.Reveal) territory[i] = game.Map.SharedBy[x, y] != 0 ? 2 : game.Map.Owner[x, y];
+            if (reveal) territory[i] = game.Map.SharedBy[x, y] != 0 ? 2 : game.Map.Owner[x, y];
         }
         string winner = !game.Finished ? null : game.PlagueWins ? "plague" :
             game.Winners.Length > 1 ? "shared" : game.Winners[0] == Human ? "human" : "ai";
-        int selectedSlot = game.CanAct && game.Seat == Human ? game.Selected : -1;
+        int selectedSlot = game.CanAct && !AiTurn ? game.Selected : -1;
         int selectedTransform = selectedSlot < 0 ? 0 : Array.FindIndex(Orientations.Of(game.Bag[selectedSlot]).Shapes,
             shape => shape.Cells.All(game.Hand.Cells.Contains));
         return new
         {
-            width, height, plague = game.Setup.PlagueEnabled, seat = game.Seat, turn = game.Turn, total = game.TotalTurns,
+            width, height, watch, plague = game.Setup.PlagueEnabled, seat = game.Seat, turn = game.Turn, total = game.TotalTurns,
             round = game.Round, rounds = game.Setup.Deal, finished = game.Finished, scouting = game.Scouting,
             finalRound = game.FinalRound, singleFallback = game.SingleFallback,
             board, ids, shields,
@@ -141,7 +146,7 @@ sealed class Duel
             tray = game.Tray(Human).Select(s => s.Cells.Select(c => new[] { c.x, c.y })),
             selectedSlot, selectedTransform,
             lastBlack = game.LastBlack.Select(Index),
-            scores = game.Reveal ? game.Map.Scores.Select(score => (double)score / Territory.Unit) : null,
+            scores = reveal ? game.Map.Scores.Select(score => (double)score / Territory.Unit) : null,
             territory, winner, lastMove
         };
     }

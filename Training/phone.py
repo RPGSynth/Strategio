@@ -64,7 +64,6 @@ class Game:
         self.child = subprocess.Popen(["dotnet", str(ENGINE)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       text=True, encoding="utf-8", creationflags=HIDDEN)
         self.revision = secrets.token_hex(10)
-        self.touched = time.monotonic()
         self.state = None
 
     def close(self):
@@ -85,10 +84,16 @@ class Game:
         return result
 
     def act(self, policy, command):
+        if command["op"] == "next":
+            if not self.state.get("watch") or self.state["finished"]:
+                raise Problem("Start an AI match first.")
+            index = policy.choose(self.send(op="observe")["observation"])
+            command = dict(op="choose", index=index)
         self.state = self.send(**command)
         self.revision = secrets.token_hex(10)
         moves = []
-        while not self.state["finished"] and not self.state["scouting"] and self.state["seat"] == 1:
+        while (not self.state.get("watch") and not self.state["finished"]
+               and not self.state["scouting"] and self.state["seat"] == 1):
             index = policy.choose(self.send(op="observe")["observation"])
             self.state = self.send(op="choose", index=index)
             moves.append(self.state["lastMove"])
@@ -135,7 +140,6 @@ class Table:
             game = self.games.get(client)
             if game:
                 self.games.move_to_end(client)
-                game.touched = time.monotonic()
             if op == "summary":
                 return dict(policy=self.policy.meta, training=self.training())
             if op == "refresh":
@@ -148,13 +152,16 @@ class Table:
                 height = number(data, "height", 8, 20)
                 if type(data.get("plague")) is not bool:
                     raise Problem("Choose a Plague setting.")
+                watch = data.get("watch", False)
+                if type(watch) is not bool:
+                    raise Problem("Choose a valid game mode.")
                 if game and game.revision != data.get("revision"):
                     raise Problem("The board changed. Sync the game before starting a new one.")
                 # Build a replacement first so an unsuccessful start preserves the current duel.
                 self.policy.refresh()
                 new = Game()
                 try:
-                    new.act(self.policy, dict(op="start", width=width, height=height, plague=data["plague"],
+                    new.act(self.policy, dict(op="start", width=width, height=height, plague=data["plague"], watch=watch,
                                               seed=secrets.randbelow(2**31), side=SIDE, k=CANDIDATES))
                 except Exception:
                     new.close()
@@ -164,9 +171,11 @@ class Table:
                 self.games[client] = game = new
                 if len(self.games) > 8:
                     self.games.popitem(last=False)[1].close()
-            elif op in ("move", "endScout"):
+            elif op in ("move", "endScout", "next"):
                 if not game or data.get("revision") != game.revision:
                     raise Problem("The board changed. Sync to see the current position.")
+                if game.state.get("watch", False) != (op == "next"):
+                    raise Problem("That action belongs to a different game mode.")
                 command = dict(op=op)
                 if op == "move":
                     for key, limit in (("slot", 255), ("transform", 7), ("kind", 4), ("x", 19), ("y", 19)):

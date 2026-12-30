@@ -1,5 +1,6 @@
 param(
     [ValidateSet('Start','Stop','Link')][string]$Mode = 'Start',
+    [switch]$Watch,
     [string]$Python = 'python',
     [string]$Run = (Join-Path $PSScriptRoot 'runs\duels'),
     [string]$Cloudflared,
@@ -32,6 +33,7 @@ if ($Mode -eq 'Link') {
             if ($page.StatusCode -ne 200 -or !$page.Content.Contains("Strategio")) { throw "Still connecting" }
         } catch { Write-Warning "The remote address is not ready yet. Allow several minutes and retry this same link." }
     }
+    if ($Watch) { $address = $address.Replace("/#", "/?watch=1#") }
     Write-Output $address
     return
 }

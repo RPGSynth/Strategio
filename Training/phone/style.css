@@ -151,3 +151,24 @@ body.busy .gold{opacity:.6}
 }
 @media(max-width:355px){.actions button{font-size:12px}.scores small{font-size:11px}.numbers b{font-size:17px}.panel{padding:14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+
+#watch svg { fill: currentColor }
+#start { margin-top:-4px }
+#resume { background:#234361; color:var(--ivory); border-color:#526f88; box-shadow:none }
+.playback { display:grid; grid-template-columns:1.55fr 1.1fr .85fr; gap:9px }
+.playback button { padding:0 6px; font-size:16px; font-variant-numeric:tabular-nums }
+.playback svg { fill:currentColor }
+.views { margin:8px 0 0; gap:4px }
+#combined { text-align:right; font-variant-numeric:tabular-nums }
+.timeline { background:#273e55; height:5px; margin:4px 0 15px; border-radius:4px; overflow:hidden }
+#progress { height:100%; transition:width .25s ease; background:var(--gold) }
+.watching #board { cursor:default }
+.watching #turn { font-size:18px; font-weight:600 }
+.watching .policyBar { border-top:1px solid #a6bdd326; margin-top:5px; padding-top:5px }
+.watching #last { margin-top:4px }
+.watching .feedback { font-weight:500; color:#e4ecfc }
+.watching .scores .moving { border-color:var(--gold); box-shadow:inset 0 -2px #f8cb82 }
+.watching .scores .moving b:after { content:' •'; color:var(--gold) }
+body.watching.busy #toggleRun {pointer-events:auto; opacity:1}
+@media(max-width:355px){.views small{font-size:11px}.watching #turn{font-size:15px}}
