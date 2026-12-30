@@ -219,7 +219,7 @@ namespace Strategio
             int perPlayer = Options.PlagueEnabled ? Rules.SquaresPerPlayer : 25;
             int minimum = (int)Ceiling(Sqrt(perPlayer * Options.Players));
             bool compact = Hover(x, 603, w, 44);
-            c.Text((Options.PlagueEnabled ? "Min. 32 squares per player" : "Suggested board") + "    /    Fit " + minimum + " × " + minimum, mid, 624, 17, compact ? Pale : Muted, Sans, .5f);
+            c.Text((Options.PlagueEnabled ? "Min. " + perPlayer + " squares per player" : "Suggested board") + "    /    Fit " + minimum + " × " + minimum, mid, 624, 17, compact ? Pale : Muted, Sans, .5f);
             if (Hit(compact)) { Options.Width = Options.Height = minimum; Options.Rounds = 0; }
             if (Button(x, 650, w, 73, "Start match", true, "arrow")) Start();
             bool help = Hover(x, 752, 213, 50);
@@ -227,10 +227,12 @@ namespace Strategio
             c.Text("How to play", x + 56, 777, 20, help ? Gold : Ivory);
             if (Hit(help)) Help();
             c.Line(new Point(mid, 764), new Point(mid, 790), 1.2f, Edge);
-            bool length = Hover(mid + 9, 752, 206, 50);
+            bool length = Hover(mid + 9, 747, 212, 60);
             Symbol(new Point(mid + 46, 777), "settings", 22, length ? Gold : Muted);
             int deal = Options.Validated().Deal;
-            c.Text(deal == 1 ? "1 round" : deal + " rounds", mid + 69, 777, 20, length ? Gold : Ivory);
+            c.Text(deal == 1 ? "1 round" : deal + " rounds", mid + 69, 765, 20, length ? Gold : Ivory);
+            c.Text(Options.Rounds == 0 ? "Auto · 100% target" : "Custom length",
+                mid + 69, 791, 16, length ? Pale : Muted);
             if (Hit(length)) Open(Dialog.Length);
         }
 

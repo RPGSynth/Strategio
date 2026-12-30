@@ -1,6 +1,8 @@
 # Strategio self-play
 
-This trainer learns 1v1 Strategio through games against itself. It runs separately from the desktop player and Unity and uses the same C# rules. In duels with the Plague enabled, the Plague tries to add one black tile before each scheduled turn, including the opening turn and skipped turns. Each tile is a separate piece. The Plague wins if it matches or beats the highest individual player score immediately after the final turn.
+This trainer learns 1v1 Strategio through games against itself. It runs separately from the desktop player and Unity and uses the same C# rules. Whenever the Plague is enabled, it tries to add one black tile before each scheduled turn, including the opening turn and skipped turns. This applies at every player count. Each tile is a separate piece. The Plague wins if it matches or beats the highest individual player score immediately after the final turn.
+
+Automatic deals budget three player tiles per turn and one more for the Plague when enabled. Divide the board area by eight for a duel with the Plague or by six for Classic, then round down for the round count. The trays split any remaining squares evenly, leaving at most one square unallocated in a duel. A 20×20 duel lasts 50 rounds with the Plague or 66 in Classic. On 8×8 the counts are eight and ten. This is a theoretical budget. Skips, attacks, conversions and other moves can leave squares open at the end.
 
 The first black tile can land anywhere. The Plague grows into an empty square sharing an edge with a black tile. If players remove the last black tile, the Plague starts again on a random empty square before the next turn.
 
@@ -91,7 +93,7 @@ python Training/test_phone.py
 
 `latest.pt` stores the network, optimizer, counters, configuration and metrics. The launcher saves every 500 batches or 90 seconds, whichever comes first, and on a clean stop. Resuming starts fresh games and refills replay. Partially played matches and replay entries are transient. `best.pt` keeps the checkpoint with the highest measured benchmark credit. Logs and weights stay outside Git.
 
-Strategio 4.5 keeps **checkpoint version 3** for piercing attacks and counted skips. Older checkpoint formats are incompatible. Both the trainer and the phone server check the format before loading. The network layout stays the same, with the Plague margin input now using the highest player score. On resume, the trainer re-evaluates the saved champion under the new rules before comparing benchmark scores. Lifetime counts still include earlier games. To start fresh, use a new folder for both programs, for example `-Run .\Training\runs\tactics`.
+Strategio 4.6 keeps **checkpoint version 3**. Older checkpoint formats are incompatible. Both the trainer and the phone server check the format before loading. On resume, the trainer re-evaluates the saved champion on the longer deals before comparing benchmark scores. Lifetime counts still include earlier games. To start fresh, use a new folder for both programs, for example `-Run .\Training\runs\tactics`.
 
 To measure the Plague against two copies of a fixed saved policy, run `python Training/measure_plague.py --games 250` with the phone engine built and the phone dependencies available. Use `--checkpoint` to select a different weights file and `--simulations 0` to compare against the raw policy on the same deals. The output separates black tiles from the Plague’s territory points. The [historical balance report](../Docs/Plague-balance.md) compares the two modes under earlier rules.
 

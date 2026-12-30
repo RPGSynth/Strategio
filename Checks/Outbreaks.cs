@@ -11,29 +11,24 @@ static partial class Tests
         {
             var rules = new Rules { Width = 24, Height = 24, Players = players };
             var m = new Match(rules, 42);
-            int budget = Plague.GrowthBudget(m.Setup);
-            int waits = 0;
             while (!m.Finished)
             {
-                int expected = (int)Math.Ceiling((m.Turn + 1.0) * budget / m.TotalTurns);
-                waits += m.LastWaits;
-                Check(m.Map.Plagued == expected && m.ProjectedGrowth == budget - expected &&
-                    m.Map.Plagued + waits == m.Turn + 1, "Fixed growth slope through every turn");
+                Check(m.Map.Plagued == m.Turn + 1 && m.LastBlack.Count == 1 &&
+                    m.ProjectedGrowth == m.Remaining - 1, "One attempt on every turn at every table size");
                 Check(m.FinalRound ? Build(m) : m.Pass(), "Finish scheduled turns");
             }
-            Check(m.Map.Plagued == budget && (waits == 0) == (players == 2),
-                "Only duels have a growth attempt on every player turn");
+            Check(m.Map.Plagued == m.TotalTurns && m.ProjectedGrowth == 0,
+                "No extra growth after the last scheduled turn");
         }
 
-        // The second slot at a large table is normally quiet. Only the
-        // removal of the final black tile overrides that schedule.
         var table = new Match(new Rules { Width = 24, Height = 24, Players = 16 }, 9);
         var idle = table.Fork();
-        Check(idle.Pass() && idle.LastWaits == 1 && idle.Map.Plagued == 1, "A waiting turn keeps the first seed");
+        Check(idle.Pass() && idle.LastGrowth == Plague.Growth.Spread && idle.Map.Plagued == 2,
+            "The second player at a large table sees a second black tile");
         var seed = table.LastBlack.Single();
         Pick(table, 1);
         Check(table.Siege(seed, Beside(table, seed)) && table.LastGrowth == Plague.Growth.Seed &&
-            table.Map.Plagued == 1 && table.LastWaits == 0 && table.ProjectedGrowth == idle.ProjectedGrowth,
+            table.Map.Plagued == 1 && table.ProjectedGrowth == idle.ProjectedGrowth,
             "Wiping out the Plague forces a seed without resetting the schedule");
     }
 
@@ -41,7 +36,7 @@ static partial class Tests
     // two adjacent wall tiles are closer than every other boundary square.
     static void Containment()
     {
-        var rules = new Rules { Width = 8, Height = 8, Players = 2 };
+        var rules = new Rules { Width = 8, Height = 8, Players = 2, Rounds = 4 };
         var board = new int[8,8];
         var ids = new int[8,8];
         var shields = new HashSet<int>();
@@ -58,7 +53,7 @@ static partial class Tests
         shields.Remove(ids[1,3]);
         foreach (int seed in Enumerable.Range(0, 100))
         {
-            var plague = new Plague(seed, rules);
+            var plague = new Plague(seed);
             Cell wall = plague.Draw(board, ids, shields, 4, 3, out var first).Single();
             Check(first == Plague.Growth.BreakShield && (wall.Equals(new Cell(3,2)) || wall.Equals(new Cell(4,3))),
                 "Only a closest enclosing tile can be hit, even when shielded");
@@ -73,19 +68,6 @@ static partial class Tests
             board[1,3] = 0;
             shields.Add(ids[wall.x,wall.y]);
         }
-
-        // A 16-seat match has attempts on slots 1, 4 and 7. A wait between
-        // the two hits must not make the game reroll an equally close tile.
-        var paced = new Plague(32, new Rules { Width = 24, Height = 24, Players = 16 });
-        var marked = paced.Draw(board, ids, shields, 4, 3, out var hit).Single();
-        Check(hit == Plague.Growth.BreakShield, "Shield absorbs the scheduled attempt");
-        shields.Remove(ids[marked.x, marked.y]);
-        for (int turn = 5; turn <= 6; turn++)
-            Check(paced.Draw(board, ids, shields, turn, 3, out var wait).Length == 0 &&
-                wait == Plague.Growth.Waiting && paced.PendingBreach?.Equals(marked) == true,
-                "Waiting preserves the broken shield target");
-        Check(paced.Fork(45).Draw(board, ids, shields, 7, 3, out var convert).Single().Equals(marked) &&
-            convert == Plague.Growth.Convert, "The next attempt converts the marked square");
 
         // The W seals three tiles in the corner. Fortification consumes the
         // small shape just before the breach. No scoring tile changes hands
@@ -260,20 +242,20 @@ static partial class Tests
         Check(new Territory(grid, 2).Enclosed[3, 3], "Black tiles can complete an enclosure");
         grid[3, 3] = black; grid[3, 4] = 0;
 
-        var rules = new Rules { Width = 8, Height = 8, Players = 2 };
+        var rules = new Rules { Width = 8, Height = 8, Players = 2, Rounds = 4 };
         // All of these tables beat the Plague when pooled. Check the exact
         // leader, including a tie decided by the Plague's half of a pocket.
         foreach (var (players, seed, top, plague, winnerCount) in new[]
         {
             (2, 122, 10m, 16m, 0), (2, 27, 13m, 13m, 0), (2, 19, 12.5m, 8m, 2),
-            (2, 12, 13.5m, 8.5m, 1), (4, 100, 13.5m, 13.5m, 0), (4, 1, 14.5m, 13m, 1)
+            (2, 12, 13.5m, 8.5m, 1), (4, 309, 16.5m, 16.5m, 0), (4, 20, 17m, 16m, 1)
         })
         {
-            var match = new Match(new Rules { Width = 8, Height = 8, Players = players }, seed);
+            var match = new Match(new Rules { Width = 8, Height = 8, Players = players, Rounds = 4 }, seed);
             while (!match.Finished)
                 Check(Build(match, seed + 3 * match.Turn), "Territory victory setup");
             Check(match.Map.Combined > match.Map.PlagueScore && match.Map.TopScore == top * Unit &&
-                match.Map.PlagueScore == plague * Unit && (seed != 100 || match.Map.Plagued == 13),
+                match.Map.PlagueScore == plague * Unit && (seed != 309 || match.Map.Plagued == 16),
                 "Leader and Plague scores include exact fractional territory");
             Check(match.PlagueWins == (winnerCount == 0) && match.Winners.Length == winnerCount &&
                 match.Winners.All(i => match.Map.Scores[i] == top * Unit),
@@ -322,6 +304,7 @@ static partial class Tests
         }
         Check(reclaimed, "Exercised siege overlap");
 
+        rules.Rounds = 0;
         int wins = 0, equal = 0, defeats = 0;
         for (int seed = 0; seed < 200; seed++)
         {

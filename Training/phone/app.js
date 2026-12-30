@@ -70,6 +70,7 @@ $("close").onclick=$("decline").onclick=()=>$("modal").close();
 $("help").onclick=()=>dialog("How to play",
   "<p><strong>Watch AI vs AI.</strong> Azure and Crimson both use the best loaded policy. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
   "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Tap again to adjust. Cancel clears the preview for free. Confirming spends the shape and makes the move final.</p>"+
+  "<p><strong>Deal size.</strong> Each player gets one shape per round. There is one round for every six board squares, or eight with the Plague. The deal splits leftover squares evenly by enlarging some shapes. If the board has an odd number of squares, one stays unallocated. Skips, tactics and tight spaces can leave more squares open.</p>"+
   "<p><strong>Attack.</strong> In Tactics, preview your shape beside a red or black piece of equal or smaller size. Tap the target, then confirm. An unshielded target disappears and your shape stays. Skip your next turn against red. Attacking black costs no future turns.</p>"+
   "<p><strong>After a hit.</strong> Losing a piece leaves your other pieces open to attack immediately. A shield protects only the piece you reinforce.</p>"+
   "<p><strong>Shielded targets.</strong> Break removes only the shield. Pierce removes both shield and piece. Against red, Break costs one future turn and Pierce requires two. Against black, both cost zero future turns. Your attacking shape stays.</p>"+
@@ -159,7 +160,7 @@ async function request(op, params={}, enter=false) {
     schedule();
   }
 }
-function previousRules(){return game && (!("topScore" in game) || !Array.isArray(game.lastConversions) || !Array.isArray(game.lastShieldBreaks))}
+function previousRules(){return game && game.rulesVersion!=="4.6"}
 async function connect() {
   if(!/^[a-zA-Z0-9_-]{32}$/.test(key))return blocked();
   await request("status",{},autoWatch||read("playing")==="yes");
@@ -197,10 +198,11 @@ function dimensions() {
   }
   byId("switchText",prefersPlague()?"On":"Off");
   const area=Number($("width").value)*Number($("height").value);
-  const rounds=Math.max(prefersPlague()?4:7,Math.round(.06*area));
-  // Match uses nearest-even rounding for exact half rounds.
-  const deal=(area*6%200===50 && rounds> (prefersPlague()?4:7))?rounds-1:rounds;
-  $("conditions").innerHTML="<strong>"+deal+" rounds</strong> · "+(prefersPlague()?"The Plague wins if it ties or beats the top player.":"Highest territory score wins.");
+  const plague=prefersPlague();
+  const rounds=Math.floor(area/(plague?8:6));
+  const tiles=Math.floor(area/2)-(plague?rounds:0);
+  $("conditions").innerHTML="<strong>"+rounds+" rounds · "+tiles+" tiles per player</strong><br>"+
+    (plague?"The Plague wins if it ties or beats the top player.":"Highest territory score wins.");
   if(!inGame)art();
 }
 for(const id of ["width","height"]){

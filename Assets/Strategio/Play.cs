@@ -184,8 +184,6 @@ namespace Strategio
             else if (Game.LastGrowth == Plague.Growth.Seed)
                 status = (Game.Turn == 0 ? "Opening   +" : "Return   +") + growth;
             else if (Game.LastGrowth == Plague.Growth.None) status = "";
-            else if (growth == 0) status = Game.ProjectedGrowth == 0 ? "Growth complete" :
-                Game.PendingBreach.HasValue ? "Wall threatened" : "Waiting";
             else status = "Spread   +" + growth;
             c.Text(status, 1157, 39, 18, Game.Reveal ? Ivory : conversions + breaks > 0 ? Gold : Silver, Bold, 1);
         }

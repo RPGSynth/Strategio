@@ -12,18 +12,19 @@ namespace Strategio
         public int MinSide => PlagueEnabled ? Minimum : 4;
         public int MinDeal => PlagueEnabled ? MinRounds : 1;
         public int Width = 16, Height = 16, Players = 4, Rounds;
-        // A balanced set averages three squares per player turn.
-        // Automatic deals aim for 36% player coverage before tactics.
-        public int MaxRounds => Math.Min(999, Width * Height / ((PlagueEnabled ? 6 : 1) * Players));
-        public int Deal
+        // Each turn budgets one three-tile shape and, when enabled, one
+        // Plague tile. Deal only complete rounds with identical trays.
+        public int AutomaticRounds => Math.Max(MinDeal, Width * Height / Players / (PlagueEnabled ? 4 : 3));
+        public int MaxRounds => PlagueEnabled ? AutomaticRounds : Math.Min(999, Width * Height / Players);
+        public int Deal => Rounds > 0 ? Rounds : AutomaticRounds;
+        public int TilesPerPlayer
         {
             get
             {
-                if (Rounds > 0) return Rounds;
-                double perSeat = (double)Width * Height / Players;
-                int classic = Math.Max(1, (int)Math.Round(.12 * perSeat));
-                return PlagueEnabled ? Math.Max(MinRounds, classic) :
-                    Math.Max(classic, Math.Min(7, (int)Math.Ceiling(perSeat / 5)));
+                int capacity = Width * Height / Players - (PlagueEnabled ? Deal : 0);
+                // Spend the evenly divisible remainder on the full-length
+                // deal. Shorter custom deals keep the regular mix of sizes.
+                return Deal == AutomaticRounds ? capacity : Math.Min(3 * Deal, capacity);
             }
         }
         public void FitBoard(bool keepHeight = false)
@@ -154,18 +155,7 @@ namespace Strategio
             for (int i = t - 1; i < Turn; i++) cells.AddRange(Cells(history[i]));
             return cells;
         }
-        // A single action can advance through several skipped slots. Include
-        // every outbreak in its summary even if the last one was ordinary.
-        int CountLastGrowth(Plague.Growth growth)
-        {
-            if (Turn == 0) return opening.Growth == growth ? 1 : 0;
-            int count = 0;
-            for (int i = LastActionTurn - 1; i < Turn; i++)
-                if (history[i].Growth == growth) count++;
-            return count;
-        }
-        public int LastWaits => CountLastGrowth(Plague.Growth.Waiting);
-        internal int ProjectedGrowth => plague == null || Finished ? 0 : plague.DrawsAfter(Turn + 1);
+        internal int ProjectedGrowth => plague == null || Finished ? 0 : Remaining - 1;
         public bool Finished => Turn >= TotalTurns;
         public int Filled { get; private set; }
         public bool Scouting { get; private set; }
@@ -279,7 +269,7 @@ namespace Strategio
             for (int i = 0; i < n; i++) trays[i] = new List<Shape>(deal);
             if (Setup.PlagueEnabled)
             {
-                plague = new Plague(seed, Setup);
+                plague = new Plague(seed);
                 int black = 0;
                 BeginTurn(opening, ref black);
             }
@@ -337,8 +327,14 @@ namespace Strategio
                     if (Setup.PlagueEnabled && rounds == 4 && (j == 1 || j == 2)) sizes[k] = 3;
                 }
             }
+            // Fold up to three spare squares per seat into the already
+            // shuffled deal. Keep the 1- and 5-tile options when possible.
+            int excess = sizes.Sum() - Setup.TilesPerPlayer;
+            while (excess < 0)
+                foreach (int size in new[] { 3, 2, 1, 4 })
+                    for (int i = 0; i < rounds && excess < 0; i++)
+                        if (sizes[i] == size) { sizes[i]++; excess++; }
             // Crowded classic games can use smaller boards and longer deals.
-            int excess = sizes.Sum() - Board.Length / Setup.Players;
             for (int size = 5; size > 1 && excess > 0; size--)
                 for (int i = 0; i < rounds && excess > 0; i++)
                     if (sizes[i] == size) { sizes[i]--; excess--; }

@@ -180,7 +180,7 @@ static partial class Tests
 
         // Check that Match passes the real piece IDs to the evaluator.
         // The middle domino needs the tie on its whole perimeter to score.
-        var m = new Match(new Rules { Width = 8, Height = 8, Players = 2, PlagueEnabled = false }, 1);
+        var m = new Match(new Rules { Width = 8, Height = 8, Players = 2, Rounds = 7, PlagueEnabled = false }, 1);
         void Line(int size, int x, int y, bool vertical = false)
         {
             Pick(m, size);

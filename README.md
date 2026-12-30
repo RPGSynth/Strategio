@@ -11,7 +11,7 @@ Run **Strategio.exe** from the Windows build, or open **Assets/Scenes/Strategio.
 - Choose 2–16 players and click the coloured tiles to change names. The Plague is a separate neutral opponent. Switch it on or off under the title. It starts on and the game remembers your choice.
 - Set rows and columns independently up to 64. Use the buttons, scroll over a number, or click it and type. Tab moves between fields.
 - With the Plague, both sides must be at least 8 squares long and the board needs at least **32 squares per player**. The other dimension adjusts automatically. Click **Fit** for the smallest square board. Two players need 8 × 8, four need 12 × 12 and sixteen need 23 × 23. Rectangles such as 8 × 64 also work for sixteen players. With the Plague off, the minimum is 4 × 4.
-- Click the round count to set a match length. Automatic deals whole rounds based on board area. For a 75-piece match, use a 25 × 25 board, five players and Automatic. Each player gets 15 shapes.
+- Click the round count to set a match length. **Automatic** aims for 100% theoretical coverage and shows how many tiles the players and the Plague can add. For the original 75-piece match on 25 × 25, choose five players and set 15 rounds.
 - The player remembers your setup and sound preference on this device. Leaving a match clears the board.
 
 ## Play
@@ -32,7 +32,7 @@ The deal limits the total number of tiles to the board area. If no shape from yo
 
 ## The Plague
 
-**The Plague moves first.** Each attempt can add **one black square**. In duels it acts before every player turn. With 3–16 players the game spaces attempts evenly across the match, starting on turn one. Skipped turns advance the same schedule. No growth occurs after the final turn. Open **Match length** or click the black counter to see the schedule.
+**The Plague moves first.** It adds **one black square before every scheduled player turn**, including the first turn and any skips, at every table size. The only exception is a shield absorbing a conversion attempt. There is no growth after the last turn.
 
 1. **Seed.** The first black square lands on a random empty cell. Wiping out the last black piece triggers a new seed at the start of the next turn.
 2. **Spread.** If any black square has an open edge, choose uniformly among the distinct empty squares next to black. Only horizontal and vertical neighbours count.
@@ -47,11 +47,20 @@ Each black tile is a separate target. A silver outline marks new growth on deskt
 - If the leader beats the Plague, the highest individual score wins. Tied leaders above the Plague share first place.
 - With the Plague switched off, only individual territory scores matter.
 
-### Board size and balance
+### Board coverage and match length
 
-The four-round Plague deal gives each player shapes of sizes **1, 3, 3 and 5** in random order. Automatic deals aim for about 36% player coverage before tactics. Custom Plague games allow four rounds up to the board area divided by six times the player count, rounded down.
+Automatic deals reserve three player tiles per turn and one more for the Plague when enabled. Divide the board area by the player count, then by four with the Plague or three in Classic. Round down to whole rounds, with a minimum of one in Classic. Enlarge shapes equally across the trays to distribute spare squares. Only squares that cannot be divided equally among players remain unallocated. On the smallest Classic boards the game shrinks shapes so every player gets a turn.
 
-In an automatic 20 × 20 duel, each player gets 24 turns and 72 tiles. The Plague gets 48 attempts. Every black tile removed and every shield broken by the Plague costs it one tile from that total. Claimed territory can still change its score by several points at once. See the [4.5 balance tests](Docs/Plague-4.5.md) for results by board size and player count.
+| Automatic 20 × 20 game | Rounds | Tiles per player | Plague attempts | Maximum occupied |
+|---|---:|---:|---:|---:|
+| 2 players with Plague | 50 | 150 | 100 | 400 |
+| 2 players in Classic | 66 | 200 | 0 | 400 |
+| 3 players with Plague | 33 | 100 | 99 | 399 |
+| 4 players with Plague | 25 | 75 | 100 | 400 |
+
+These are upper bounds. Attacks, skips, shields, conversions, spent shapes and tight spaces can all leave gaps. Claimed empty territory counts toward the score without filling the board. The game still finishes after the last scheduled turn.
+
+Custom Plague matches range from four rounds to the automatic length. Classic also permits longer custom matches by shrinking the shapes. The Plague competes with the leading player, so the fixed one-square pace makes large tables especially challenging. See the [4.6 playtests](Docs/Plague-4.6.md).
 
 ## Tactics
 
@@ -124,7 +133,7 @@ To create the self-contained Windows x64 build, run the following command.
 
 The player and notices are under **Builds/Strategio**. To verify rendering without starting a game, run the player with `--preview` followed by an output folder. This generates screenshots with a fixed seed and exercises window resizing. The checks project plays through 180 configurations across both modes, 200 minimum-board Plague games, 40 attempts at the original forced draw, 101 crowded games, and focused scoring, siege, shield, preview and input checks.
 
-To simulate the Plague, run `dotnet run -c Release --project Checks -- --plague --holdout`. Add `--longest` for maximum custom lengths. One bot always builds. The other passes on 10% of eligible turns. Both pick a random starting square and scan for a legal placement. These tests isolate the cost of lost placements. To include real tactical play, use the [AI self-play measurement](Training/README.md#checkpoints-and-benchmarks).
+To simulate the Plague, run `dotnet run -c Release --project Checks -- --plague --holdout`. One bot always builds. The other passes on 10% of eligible turns. Both pick a random starting square and scan for a legal placement. For a tactical comparison use `--geometry --holdout` or the [AI self-play measurement](Training/README.md#checkpoints-and-benchmarks).
 
 To compare opening positions in classic mode with the same simple bot, run `dotnet run -c Release --project Checks -- --balance`. Add `--holdout` for a second set of 1,024 seeds per configuration or `--compare` to compare match lengths. Bots sample placements and affordable sieges for their current shape, maximizing the immediate lead. They have access to full board scores and do not plan ahead. Shared wins count fractionally. Treat these numbers as a diagnostic alongside human playtesting.
 

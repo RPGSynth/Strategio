@@ -70,6 +70,8 @@ class PhoneTests(unittest.TestCase):
         for plague in (False, True):
             with self.subTest(plague=plague):
                 duel = self.call("start", width=8, height=8, plague=plague, watch=True, revision=revision)
+                self.assertEqual(duel["state"]["rulesVersion"], "4.6")
+                self.assertEqual(duel["state"]["rounds"], 8 if plague else 10)
                 self.assertEqual(duel["state"]["turn"], 0)
                 self.assertEqual(duel["state"]["scores"], [0, 0])
                 self.assertEqual(duel["state"]["lastGrowth"], "Seed" if plague else "None")

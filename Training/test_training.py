@@ -21,9 +21,9 @@ class Tests(unittest.TestCase):
             log = Path(folder) / "metrics.jsonl"
             run = _Run(folder)
             rows = [
-                dict(step=10, eval_rules=8, eval_win=.99, plague_games=100, plague_wins=10),
-                dict(step=10, game_rules=9, plague_games=100, plague_wins=10),
-                dict(step=20, game_rules=9, plague_games=105, plague_wins=14),
+                dict(step=10, eval_rules=EVAL_RULES - 1, eval_win=.99, plague_games=100, plague_wins=10),
+                dict(step=10, game_rules=EVAL_RULES, plague_games=100, plague_wins=10),
+                dict(step=20, game_rules=EVAL_RULES, plague_games=105, plague_wins=14),
             ]
             log.write_text("".join(json.dumps(r) + "\n" for r in rows))
             state = json.loads(run.snapshot())
@@ -87,7 +87,8 @@ class Tests(unittest.TestCase):
         replay = Replay(a)
         modes, shapes = set(), set()
         with Arena(a, 22) as arena:
-            for _ in range(20):
+            # A full Classic duel on the largest test board lasts 40 turns.
+            for _ in range(2 * (a.max_side ** 2 // 6)):
                 roots, pi, info = arena.turn(net)
                 np.testing.assert_allclose(pi.sum(1), 1)
                 moves = roots[:, 384:384 + 64*a.candidates].view(np.int16).reshape(a.actors, -1, 32)
@@ -99,8 +100,11 @@ class Tests(unittest.TestCase):
                     self.assertEqual(s["board"].count(-2), s["black"])
                     self.assertGreaterEqual(s["plagueScore"], s["black"] - 1e-5)
                     self.assertLess(s["turn"], s["total"])
+                    rounds = s["width"] * s["height"] // (8 if s["plague"] else 6)
+                    self.assertEqual(s["total"], 2 * rounds)
                     g = x[:384].view(np.float32)
                     self.assertEqual(g[0], row[2])
+                    self.assertEqual(g[7] * 256, rounds)
                     self.assertAlmostEqual(g[8] * (row[3]*row[4])**.5, s["plagueScore"], places=4)
                     self.assertAlmostEqual(g[10] * (row[3]*row[4])**.5, row[7+int(row[0])], places=4)
                     self.assertAlmostEqual(g[25] * (row[3]*row[4])**.5, max(s["scores"]) - s["plagueScore"], places=4)

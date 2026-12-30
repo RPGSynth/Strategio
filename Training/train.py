@@ -18,8 +18,8 @@ from arena import Arena, WORKER, row_bytes, sample_board
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-# Re-rate champions with one black tile per duel turn and wall conversion when surrounded.
-EVAL_RULES = 10
+# Re-rate champions on the longer automatic deals introduced in 4.6.
+EVAL_RULES = 11
 
 
 def arguments():

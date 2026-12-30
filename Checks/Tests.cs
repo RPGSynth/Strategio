@@ -310,11 +310,25 @@ static partial class Tests
 
     static void Rounds()
     {
-        var original = new Rules { Width = 25, Height = 25, Players = 5 };
+        var original = new Rules { Width = 25, Height = 25, Players = 5, Rounds = 15 };
         var classic = new Match(original, 0);
         Check(classic.Remaining == 75 && classic.Bag.Count == 15, "Original deal, private trays");
         var extremes = new Rules { Width = -9, Height = 900, Players = 200, Rounds = 5000 }.Validated();
-        Check(extremes.Width == 8 && extremes.Height == 64 && extremes.Players == 16 && extremes.Deal == 5, "Bounds");
+        Check(extremes.Width == 8 && extremes.Height == 64 && extremes.Players == 16 && extremes.Deal == 8, "Bounds");
+        foreach (var (w, h, players, withBlack, rounds, tiles) in new[]
+        {
+            (20, 20, 2, true, 50, 150), (20, 20, 2, false, 66, 200),
+            (20, 20, 8, true, 12, 38), (8, 8, 2, true, 8, 24),
+            (9, 15, 2, true, 16, 51), (4, 4, 2, false, 2, 8),
+            (4, 4, 3, false, 1, 5), (4, 4, 16, false, 1, 1)
+        })
+        {
+            var m = new Match(new Rules { Width = w, Height = h, Players = players, PlagueEnabled = withBlack }, 135);
+            Check(m.Setup.Deal == rounds && m.Bag.Count == rounds && m.Bag.Sum(p => p.Cells.Length) == tiles,
+                "The full deal uses equal trays and whole rounds");
+            Check(players * (tiles + (withBlack ? rounds : 0)) == w * h - w * h % players,
+                "Only squares that cannot be split equally are unallocated");
+        }
         foreach (bool enabled in new[] { false, true })
             foreach (int count in Enumerable.Range(2, 15))
                 foreach (var size in new[] { (4, 4), (4, 64), (64, 4), (8, 17), (25, 25), (64, 64) })
@@ -324,7 +338,10 @@ static partial class Tests
                         m.Turn == 0 && m.Map.Plagued == m.LastBlack.Count && (m.Map.Plagued > 0) == enabled,
                         "Only Plague games start with an outbreak before the first move");
                     var originalBag = m.Bag.ToArray();
-                    Check(originalBag.Sum(p => p.Cells.Length) * count <= m.Board.Length, "Total material fits");
+                    int material = originalBag.Sum(p => p.Cells.Length);
+                    Check(material == m.Setup.TilesPerPlayer &&
+                        material * count + (enabled ? m.TotalTurns : 0) == m.Board.Length - m.Board.Length % count,
+                        "Full coverage includes one square for every scheduled Plague turn");
                     var starters = new HashSet<int>();
                     for (int r = 0; r < m.Setup.Deal; r++)
                     {
@@ -341,7 +358,8 @@ static partial class Tests
                         int turn = m.Turn, actor = m.Seat;
                         Check(moves[actor] == turn / count, "Rotating starter");
                         Check(m.CanUseTactics == !m.FinalRound, "Every seat has the same final-round restriction");
-                        Check(m.Bag.Count == m.Setup.Deal - moves[actor] && m.Filled < m.Board.Length, "Nobody skipped");
+                        Check(m.Bag.Count == m.Setup.Deal - moves[actor] &&
+                            m.Filled + m.Map.Plagued < m.Board.Length, "Every turn has room to play");
                         Check(!m.Place(new Cell(-1, 0)) && !m.Siege(new Cell(-1, 0), Cell.zero), "Out of bounds");
                         int empty = m.Filled;
                         var shape = m.Footprint;
@@ -409,9 +427,9 @@ static partial class Tests
         Check(app.Settings() == cfg, "Preference round trip");
         Tap(318, 673);
         var m = app.Game;
-        Check(m != null && m.Remaining == 75, "Start using mouse");
+        Check(m != null && m.Remaining == 155 && m.Setup.TilesPerPlayer == 94, "Start a full automatic deal using mouse");
         var opening = m.LastBlack.ToArray();
-        Check(opening.Length is >= 1 and <= 3 && m.LastGrowth == Plague.Growth.Seed, "Visible Plague opener");
+        Check(opening.Length == 1 && m.LastGrowth == Plague.Growth.Seed, "Visible Plague opener");
         Tap(525, 36); Tap(788, 443);
         Check(m.Turn == 0 && m.Map.Plagued == opening.Length && m.LastBlack.SequenceEqual(opening),
             "Opening Plague help does not advance");
@@ -536,8 +554,8 @@ static partial class Tests
         if (args.Contains("--geometry")) { GeometryBalance.Run(args.Contains("--holdout"), args.Contains("--extended")); return; }
         if (args.Contains("--plague")) { PlagueSimulation.Run(args.Contains("--holdout"), args.Contains("--longest")); return; }
         if (args.Contains("--balance")) { Balance.Run(args.Contains("--compare"), args.Contains("--holdout")); return; }
-        Score(); BlackTerritory(); AdjacentTerritory(); Combat(); ConsecutiveAttacks(); Exploits();
-        Rounds(); Outbreaks(); Forks(); UI(); DesktopGuards();
+        Score(); BlackTerritory(); AdjacentTerritory(); Combat(); ConsecutiveAttacks();
+        Outbreaks(); Forks(); UI(); DesktopGuards(); Exploits(); Rounds();
         Console.WriteLine($"{checks:N0} assertions passed, including 180 full matches, scoring fixtures and UI checks.");
     }
 }

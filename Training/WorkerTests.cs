@@ -14,7 +14,7 @@ static class WorkerTests
         // Wrap the corner seed with five tiles. Converting either neighbor
         // leaves one isolated tip and a connected group of three.
         const int side = 8, k = 16;
-        var game = new Match(new Rules { Width = side, Height = side, Players = 2 }, 69);
+        var game = new Match(new Rules { Width = side, Height = side, Players = 2, Rounds = 4 }, 69);
         var deal = new int[21];
         foreach (var shape in game.Bag) deal[Encoder.TypeOf(shape)]++;
         Check(game.Board[0, 0] == Plague.Black && new Choice(1, 3, 0, 0, 0).Apply(game) &&
@@ -67,9 +67,33 @@ static class WorkerTests
         Check(globals[20] == 0 && globals[95] == 0, "breach input clears after conversion");
     }
 
+    static void CheckAutomaticDeals()
+    {
+        var rng = new Random(6014);
+        var choices = new Choice[24];
+        foreach (var (side, plague, rounds) in new[] { (8, true, 8), (8, false, 10), (20, true, 50), (20, false, 66) })
+        {
+            var game = new Match(new Rules { Width = side, Height = side, Players = 2, PlagueEnabled = plague }, 326);
+            Check(game.Setup.Deal == rounds && game.Setup.AutomaticRounds == rounds && game.TotalTurns == rounds * 2,
+                "automatic duel length");
+            int budget = side * side / 2 - (plague ? rounds : 0);
+            Check(game.Tray(0).Sum(s => s.Cells.Length) == budget && game.Tray(1).Sum(s => s.Cells.Length) == budget,
+                "physical tile budget includes the divisible remainder");
+            while (!game.Finished)
+            {
+                int count = Actions.Generate(game, rng, choices);
+                int index = Array.FindIndex(choices, 0, count, c => c.Kind == 0);
+                Check(index >= 0 && choices[index].Apply(game), "a legal build remains throughout a full deal");
+            }
+            Check(game.Tray(0).Count == 0 && game.Tray(1).Count == 0 &&
+                game.Map.Plagued == (plague ? game.TotalTurns : 0), "both trays played and every growth resolved");
+        }
+    }
+
     public static unsafe int Run()
     {
         CheckConversion();
+        CheckAutomaticDeals();
         // With cooled visits 3:2, a rounded-up float draw left a residual
         // of 4.77e-7 after both weights were subtracted, aborting training.
         float[] tail = { 0, MathF.Pow(3, 2.5f), MathF.Pow(2, 2.5f), 0 };

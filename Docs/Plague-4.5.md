@@ -1,5 +1,7 @@
 # Plague balance in Strategio 4.5
 
+> Historical results. [Version 4.6](Plague-4.6.md) uses longer automatic deals and gives the Plague one attempt on every player turn at all table sizes.
+
 The Plague won **428 of 4,160 games (10.3%)** against a simple tactical bot on automatic deals. The main test covered 11 configurations with 256 games each. A second test covered 21 more configurations with 64 games each. These counts describe the mix of tests below. They do not predict a human win rate.
 
 ## What changed on the board

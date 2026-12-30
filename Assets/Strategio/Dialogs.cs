@@ -50,17 +50,25 @@ namespace Strategio
                     }
                 case Dialog.Length:
                     {
-                        Sheet(600, 474, "Match length");
-                        c.Text("Each player has one turn per round unless skipped.", 800, 372, 21, Muted, Sans, .5f);
-                        c.Text("Rounds", 562, 457, 22, Ivory, Bold);
-                        Stepper(3, 827, 425, 210, Options.Validated().Deal, Options.MinDeal, Options.MaxRounds);
+                        Sheet(660, 540, "Match length");
+                        c.Text("Each player has one turn per round unless skipped.", 800, 330, 21, Muted, Sans, .5f);
+                        c.Text("Rounds", 562, 406, 22, Ivory, Bold);
+                        Stepper(3, 827, 374, 210, Options.Validated().Deal, Options.MinDeal, Options.MaxRounds);
                         var rules = Options.Validated();
-                        c.Text((Options.Rounds == 0 ? "Automatic" : "Custom") + "   /   " + rules.Deal + " per player", 800, 530, 19, Gold, Sans, .5f);
-                        if (rules.PlagueEnabled)
-                            c.Text(Plague.GrowthBudget(rules) + " Plague attempts over " + rules.Players * rules.Deal + " turns",
-                                800, 563, 18, Muted, Sans, .5f);
-                        if (Button(561, 595, 220, 56, "Automatic")) Options.Rounds = 0;
-                        if (Button(801, 595, 236, 56, "Done", true) || escape || input.Key == "Enter") Open(Dialog.None);
+                        int squares = rules.Width * rules.Height;
+                        int spare = squares % rules.Players;
+                        string coverage = rules.Players * rules.TilesPerPlayer + " player tiles";
+                        if (rules.PlagueEnabled) coverage += " + " + rules.Players * rules.Deal + " Plague attempts";
+                        coverage += "   /   " + squares + " squares";
+                        c.Text(rules.Rounds == 0 ? "Automatic · 100% board coverage target" :
+                            "Custom · " + rules.TilesPerPlayer + (rules.TilesPerPlayer == 1 ? " tile each" : " tiles each"),
+                            800, 491, 21, Gold, Bold, .5f);
+                        c.Text(coverage, 800, 528, 19, Ivory, Sans, .5f);
+                        c.Text(rules.Rounds == 0 && spare > 0 ?
+                            "Equal deals leave " + spare + (spare == 1 ? " spare square." : " spare squares.") :
+                            "Skips, tactics and shapes that don't fit can leave gaps.", 800, 560, 18, Muted, Sans, .5f);
+                        if (Button(561, 607, 220, 56, "Automatic")) Options.Rounds = 0;
+                        if (Button(801, 607, 236, 56, "Done", true) || escape || input.Key == "Enter") Open(Dialog.None);
                         break;
                     }
                 case Dialog.Help:
@@ -81,12 +89,9 @@ namespace Strategio
                         }
                         if (outbreak)
                         {
-                            var rules = Game?.Setup ?? Options.Validated();
-                            string pace = rules.Players == 2 ? "Every turn, even skips" :
-                                Plague.GrowthBudget(rules) + " attempts in " + rules.Deal * rules.Players + " turns";
-                            Row(0, "The Plague moves first   /   " + pace,
-                                "It starts at random and grows one tile along a black edge at a time.",
-                                "Wipe it out and it returns next turn. Skips advance the schedule.");
+                            Row(0, "Before every turn, even skips",
+                                "The Plague starts at random, then tries to add one square along",
+                                "a black edge. Wipe it out and it returns at random next turn.");
                             Row(1, "When all edges are blocked", "It turns one bordering wall tile black, choosing the one closest",
                                 "to the newest black tile by rows plus columns. Ties are random.");
                             Row(2, "A shield buys time", "The Plague breaks a shield instead of taking the tile. It tries the",
@@ -100,8 +105,8 @@ namespace Strategio
                         }
                         else if (!tactics)
                         {
-                            Row(0, "Take turns", "You each start with the same shapes. The opening player rotates.",
-                                "In the final round, build unless you owe a skip.");
+                            Row(0, "Take turns", "You get the same shapes. Automatic deals aim for 100% coverage.",
+                                "The opener rotates. In the final round, build unless you owe a skip.");
                             Row(1, "Preview your move", "Rotate with Q or E and flip with F. Click a square to preview.",
                                 "Click again to reposition. Confirm with Enter or cancel with Esc.");
                             Row(2, "Score each pocket separately", "An intact wall blocks all horizontal and vertical paths to the edge.",

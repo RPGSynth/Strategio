@@ -194,6 +194,7 @@ sealed class Duel
             shape => shape.Cells.All(game.Hand.Cells.Contains));
         return new
         {
+            rulesVersion = "4.6",
             width, height, watch, plague = game.Setup.PlagueEnabled, seat = game.Seat, turn = game.Turn, total = game.TotalTurns,
             round = game.Round, rounds = game.Setup.Deal, finished = game.Finished, scouting = game.Scouting,
             finalRound = game.FinalRound, singleFallback = game.SingleFallback,

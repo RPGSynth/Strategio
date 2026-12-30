@@ -20,6 +20,15 @@ namespace Strategio
                 r.Capture(Path.Combine(folder, name + ".png"));
             }
             Render("Setup");
+            Render("", "", 454, 777, true);
+            Render("Length");
+            Render("", "", 855, 406, true);
+            if (app.Options.Rounds != 15) throw new InvalidOperationException("Expected a shorter custom match.");
+            Render("CustomLength");
+            Render("", "", 672, 635, true);
+            Render("", "Enter");
+            if (app.Options.Rounds != 0 || app.Options.Deal != 16)
+                throw new InvalidOperationException("Automatic length did not restore full coverage.");
             Render("Rules", "F1");
             Render("", "", 669, 783, true);
             Render("Tactics");
@@ -27,6 +36,8 @@ namespace Strategio
             Render("Plague");
             Render("", "Escape");
             Render("", "Enter");
+            if (app.Game.TotalTurns != 64 || app.Game.Bag.Count != 16)
+                throw new InvalidOperationException("A 16 × 16 four-player match should deal 16 shapes per player.");
             Render("Play");
             int[] xs = { 640, 780, 930, 620, 930, 785, 765, 940, 640, 760, 930, 605 };
             int[] ys = { 304, 300, 300, 460, 460, 465, 610, 625, 625, 175, 185, 170 };
@@ -182,11 +193,12 @@ namespace Strategio
             Render("", "Escape");
             Render("", "Enter");
             Render("Wide");
-            void StartDuel(int seed)
+            void StartDuel(int seed, int rounds = 0)
             {
                 app = new Table(r.Canvas) { Seed = seed };
                 app.Options.Width = app.Options.Height = 8;
                 app.Options.Players = 2;
+                app.Options.Rounds = rounds;
                 Render("", "Enter");
             }
             StartDuel(3);
@@ -247,7 +259,7 @@ namespace Strategio
             for (int seed = 0; seed < 128 && !(loss && tie && win); seed++)
             {
                 StartDuel(seed);
-                // Vary early passes to reach a range of scores at any draw pace.
+                // Vary early passes to reach a range of scores.
                 for (int i = 0; i < 2 * (seed % 4); i++) { Render("", "P"); Render("", "Enter"); }
                 while (!app.Game.Finished) BuildNext(seed + app.Game.Turn * 3);
                 CheckResult();
@@ -256,7 +268,7 @@ namespace Strategio
 
             // The opening is in the top-left corner. Rotate the first shape to
             // close both open edges and force a conversion on the next turn.
-            StartDuel(2);
+            StartDuel(2, 4);
             Render("", "1");
             Render("", "E");
             Render("", "E");
@@ -273,7 +285,7 @@ namespace Strategio
 
             // Build a five-tile wall in the corner, then shield it before
             // the Plague runs out of empty neighbours.
-            StartDuel(69);
+            StartDuel(69, 4);
             Render("", "P"); Render("", "Enter");
             Render("", "2"); Render("", "E");
             BuildNext(0);

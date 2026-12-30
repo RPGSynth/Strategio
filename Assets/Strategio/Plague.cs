@@ -8,44 +8,21 @@ namespace Strategio
     public sealed class Plague
     {
         public const int Black = -2;
-        public enum Growth { None, Seed, Spread, Convert, BreakShield, Waiting }
-        readonly int seed, turns, attempts;
+        public enum Growth { None, Seed, Spread, Convert, BreakShield }
+        readonly int seed;
         readonly List<Cell> candidates = new List<Cell>();
         Cell? breachedWall;
         internal Cell? PendingBreach => breachedWall;
 
-        public Plague(int matchSeed, Rules setup)
-        {
-            seed = matchSeed;
-            turns = setup.Players * setup.Deal;
-            attempts = GrowthBudget(setup);
-        }
-
-        // The Plague competes with one player's score. Giving it P attempts
-        // per round would make its growth outpace any one tray at large tables.
-        // Set the slope once at setup. See Docs/Plague-4.5.md for calibration.
-        internal static int GrowthBudget(Rules setup)
-        {
-            int players = setup.Players, turns = players * setup.Deal;
-            if (players == 2) return turns;
-            double perRound = Math.Min(4.9, .6 + 1.25 * Math.Sqrt(players));
-            double length = Math.Clamp(Math.Pow(48.0 / turns, .08), .8, 1.025);
-            return Math.Min(turns, (int)Math.Round(setup.Deal * perRound * length));
-        }
+        public Plague(int matchSeed) => seed = matchSeed;
 
         Plague(Plague source, int matchSeed)
         {
             seed = matchSeed;
-            turns = source.turns;
-            attempts = source.attempts;
             breachedWall = source.breachedWall;
         }
 
         internal Plague Fork(int? simulatedSeed) => new Plague(this, simulatedSeed ?? seed);
-        // Ceiling puts the first attempt on the opening turn. Subsequent
-        // attempts stay within one square of the same straight line.
-        int DueThrough(int turn) => (turn * attempts + turns - 1) / turns;
-        internal int DrawsAfter(int turn) => Math.Max(0, attempts - DueThrough(turn));
 
         static bool Touches(int[,] board, Cell p)
         {
@@ -60,13 +37,6 @@ namespace Strategio
         internal Cell[] Draw(int[,] board, int[,] pieceIds, HashSet<int> shields,
             int turn, int blackCount, out Growth mode)
         {
-            // A wipeout always reseeds immediately, even between scheduled
-            // attempts. Waiting leaves a pending breach intact.
-            if (blackCount > 0 && DueThrough(turn) == DueThrough(turn - 1))
-            {
-                mode = Growth.Waiting;
-                return Array.Empty<Cell>();
-            }
             var rng = new Random(unchecked(seed ^ (turn * 0x3569C193) ^ 0x5F1B7123));
             mode = blackCount == 0 ? Growth.Seed : Growth.Spread;
             candidates.Clear();
