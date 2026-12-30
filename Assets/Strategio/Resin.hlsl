@@ -95,6 +95,18 @@ float4 resin(float2 p, float4 tint, float seed, float depth, float time)
     return float4(finalColor,tint.a*cover(side));
 }
 
+// Unmarked jet-black glass with a narrow polished edge. Preserve the
+// bevel at board overview scale without lifting the black of the face.
+float4 obsidian(float2 p, float4 tint, float seed, float depth, float time)
+{
+    float4 slab = resin(p, tint, seed, depth, time);
+    float d = roundBox(p,1,.225);
+    float edge = gauss(d+.117, max(.035,.48*fwidth(d)));
+    float light = .12+.25*saturate(-p.x*.48-p.y*.68);
+    slab.rgb = .78*slab.rgb + edge*light*float3(.88,.93,1);
+    return slab;
+}
+
 float4 paint(TableVaryings i,float glyph)
 {
     float mode=i.fx.x;
@@ -133,6 +145,7 @@ float4 paint(TableVaryings i,float glyph)
         float2 n=sqrt(abs(p));
         col.a*=cover(n.x+n.y-1);
     }
+    else col=obsidian(p,col,i.fx.y,i.fx.z,i.fx.w);
     return col;
 }
 #endif

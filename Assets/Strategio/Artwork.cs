@@ -5,7 +5,7 @@ namespace Strategio
 {
     public sealed partial class Table
     {
-        const int Gold = 0xf5c777, Pale = 0xffe6ad, Ivory = 0xfff7e9, Muted = 0xa9bbcF, Ink = 0x102039,
+        const int Silver = 0xd3dfeb, Gold = 0xf5c777, Pale = 0xffe6ad, Ivory = 0xfff7e9, Muted = 0xa9bbcF, Ink = 0x102039,
             Edge = 0x49627b, Panel = 0x11233a, Field = 0x172b43, Aqua = 0x47ded0, Rose = 0xff7974;
         static readonly int[] Colors ={
             0x159bf8,0xf44438,0x04c697,0xffac11,0xac6cff,0xe64299,0x9aca20,0xff7432,
@@ -17,13 +17,13 @@ namespace Strategio
         };
 
         // A composed mid-game position for the opening screen. Letters label
-        // four independent colours, dots are empty recessed squares.
+        // player colours, 'p' marks the Plague and dots are recessed squares.
         static readonly string[] Motif ={
             "..bb..gg.",
-            "...b...g.",
-            "rr.bb..gg",
-            ".r...yy..",
-            ".rr..y..b",
+            "...b.p.g.",
+            "rr.bbppgg",
+            ".r.pppy..",
+            ".rrppyy.b",
             "...gyy.bb",
             ".g.gg..b.",
             ".gg..rrr.",
@@ -104,20 +104,22 @@ namespace Strategio
                         c.Plate(mark, u * .048f, v * .048f, 0, Gold, .9f);
                     }
                 }
+            char Tile(int x, int y) => Motif[y][x] == 'p' && !Options.PlagueEnabled ? '.' : Motif[y][x];
             Point At(int x, int y) => center + u * (2 * x - 8) + v * (2 * y - 8);
             for (int x = 0; x < 9; x++)
                 for (int y = 0; y < 9; y++)
                     c.Well(At(x, y), u * .966f, v * .966f, 0x354f6a, x * 9 + y);
             for (int x = 0; x < 9; x++)
                 for (int y = 0; y < 9; y++)
-                    if (Motif[y][x] != '.') c.Shade(At(x, y).Down(5), u, v, .28f, .91f);
+                    if (Tile(x, y) != '.') c.Shade(At(x, y).Down(5), u, v, .28f, .91f);
 
             for (int s = 0; s <= 16; s++)
                 for (int x = Math.Max(0, s - 8); x <= Min(s, 8); x++)
                 {
-                    int y = s - x, k = "brgy".IndexOf(Motif[y][x]);
-                    if (k < 0) continue;
+                    int y = s - x, k = "brgy".IndexOf(Tile(x, y));
                     Point p = At(x, y).Down(-13);
+                    if (Tile(x, y) == 'p') c.Obsidian(p, u * .97f, v * .97f, x * 9 + y, .44f);
+                    if (k < 0) continue;
                     c.Jewel(p, u * .97f, v * .97f, Colors[k], x * 9 + y, .44f);
                     if ((x == 3 && y == 2) || (x == 1 && y == 4) || (x == 6 && y == 7) || (x == 7 && y == 5) || (x == 5 && y == 4))
                     {

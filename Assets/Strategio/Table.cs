@@ -17,7 +17,7 @@ namespace Strategio
     // keyboard shortcuts and hit tests use the same 1600 x 900 space.
     public sealed partial class Table
     {
-        enum Dialog { None, People, Length, Help, Pause, Abandon, Results, Pass, Consent, Scout, Tactics }
+        enum Dialog { None, People, Length, Help, Pause, Abandon, Results, Pass, Consent, Scout, Tactics, Outbreak }
         readonly Canvas c;
         readonly string[] names = (string[])Titles.Clone();
         public readonly Rules Options = new Rules();
@@ -150,7 +150,21 @@ namespace Strategio
             TopControls();
             Ornament(new Point(339, 87), 88);
             c.Text("Strategio", 339, 166, 122, Ivory, Serif, .5f, -2.5f);
-            c.Text("A GAME OF TERRITORY", 339, 271, 17, Gold, Bold, .5f, 5.25f);
+            bool plague = Hover(175, 239, 328, 64);
+            bool enabled = Options.PlagueEnabled;
+            c.Box(181, 244, 316, 54, 27, enabled ? 0x0b111c : Field);
+            c.Box(181, 244, 316, 54, 27, plague ? Ivory : enabled ? 0x71849e : Edge, 1, 1.4f);
+            c.Obsidian(new Point(212, 271), new Point(17, 0), new Point(0, 17), 3);
+            c.Text("The Plague", 246, 271, 21, enabled ? Ivory : Muted, Bold);
+            c.Text(enabled ? "ON" : "OFF", 407, 271, 14, enabled ? Ivory : Muted, Bold, 1);
+            c.Box(419, 258, 56, 26, 13, enabled ? Gold : Edge);
+            c.Dot(new Point(enabled ? 462 : 432, 271), 9, Ivory);
+            if (Hit(plague))
+            {
+                Options.PlagueEnabled = !enabled;
+                Options.FitBoard(keepHeight: Options.Height > Options.Width);
+                SaveSettings?.Invoke();
+            }
             if (interactive)
             {
                 if (input.Key == "Escape") editing = -1;
@@ -163,13 +177,13 @@ namespace Strategio
             Symbol(new Point(x + 12, 360), "board", 23, Gold);
             c.Text("Board size", x + 36, 360, 23, Ivory, Bold);
             c.Text("Columns × Rows", x + w, 360, 18, Muted, Sans, 1);
-            Stepper(0, x, 390, 198, Options.Width, Rules.Minimum, Rules.Maximum);
+            Stepper(0, x, 390, 198, Options.Width, Options.MinSide, Rules.Maximum);
             Symbol(new Point(mid, 422), "x", 20, Muted);
-            Stepper(1, x + w - 198, 390, 198, Options.Height, Rules.Minimum, Rules.Maximum);
+            Stepper(1, x + w - 198, 390, 198, Options.Height, Options.MinSide, Rules.Maximum);
             Symbol(new Point(x + 12, 506), "players", 24, Gold);
             c.Text("Players", x + 36, 506, 23, Ivory, Bold);
-            c.Text(Options.Players == 1 ? "Solo" : "Pass & play", x + w, 506, 18, Muted, Sans, 1);
-            Stepper(2, x, 536, 198, Options.Players, 1, Rules.MaxSeats);
+            c.Text("Pass & play   /   2-16", x + w, 506, 18, Muted, Sans, 1);
+            Stepper(2, x, 536, 198, Options.Players, Rules.MinSeats, Rules.MaxSeats);
             bool roster = Hover(x + w - 198, 536, 198, 64);
             c.Box(x + w - 198, 536, 198, 64, 12, roster ? 0x253d57 : Field);
             c.Box(x + w - 198, 536, 198, 64, 12, roster ? Gold : Edge, 1, 1.3f);
@@ -183,13 +197,11 @@ namespace Strategio
             Symbol(new Point(535, 568), "edit", 19, roster ? Gold : Muted);
             if (Hit(roster)) Open(Dialog.People);
 
-            int recommend = (int)Ceiling(Sqrt(25 * Options.Players));
-            if (Options.Width * Options.Height < 25 * Options.Players && Options.Players > 1)
-            {
-                bool expand = Hover(x, 603, w, 44);
-                c.Text("Short game. Try " + recommend + " × " + recommend + " for more turns.", mid, 625, 17, expand ? Pale : Gold, Bold, .5f);
-                if (Hit(expand)) { Options.Width = Options.Height = recommend; Options.Rounds = 0; }
-            }
+            int perPlayer = Options.PlagueEnabled ? Rules.SquaresPerPlayer : 25;
+            int minimum = (int)Ceiling(Sqrt(perPlayer * Options.Players));
+            bool compact = Hover(x, 603, w, 44);
+            c.Text((Options.PlagueEnabled ? "Min. 32 squares per player" : "Suggested board") + "    /    Fit " + minimum + " × " + minimum, mid, 624, 17, compact ? Pale : Muted, Sans, .5f);
+            if (Hit(compact)) { Options.Width = Options.Height = minimum; Options.Rounds = 0; }
             if (Button(x, 650, w, 73, "Start match", true, "arrow")) Start();
             bool help = Hover(x, 752, 213, 50);
             Symbol(new Point(x + 33, 777), "book", 22, help ? Gold : Muted);
@@ -244,14 +256,13 @@ namespace Strategio
             draft = current;
             selectAll = true;
         }
-        int MaxRounds => Math.Min(999, Options.Width * Options.Height / Options.Players);
         void SetNumber(int id, int value)
         {
-            if (id == 0) Options.Width = Math.Clamp(value, Rules.Minimum, Rules.Maximum);
-            if (id == 1) Options.Height = Math.Clamp(value, Rules.Minimum, Rules.Maximum);
-            if (id == 2) Options.Players = Math.Clamp(value, 1, Rules.MaxSeats);
-            if (id == 3) Options.Rounds = Math.Clamp(value, 1, MaxRounds);
-            Options.Rounds = Math.Min(MaxRounds, Options.Rounds);
+            if (id == 0) Options.Width = value;
+            if (id == 1) Options.Height = value;
+            if (id == 2) Options.Players = value;
+            if (id == 3) Options.Rounds = Math.Max(Options.MinDeal, value);
+            Options.FitBoard(keepHeight: id == 1 || (id == 2 && Options.Height > Options.Width));
         }
         void FinishEditing()
         {
@@ -301,13 +312,18 @@ namespace Strategio
         public string Settings()
         {
             return string.Join("|", Options.Width, Options.Height, Options.Players, Options.Rounds, Sound ? 1 : 0) + "|" +
-                string.Join("|", names.Select(Uri.EscapeDataString));
+                string.Join("|", names.Select(Uri.EscapeDataString)) + "|" + (Options.PlagueEnabled ? 1 : 0);
         }
         public void Restore(string text)
         {
             string[] bits = text.Split('|');
-            if (bits.Length != names.Length + 5) return;
-            for (int i = 0; i < 4; i++) if (int.TryParse(bits[i], out int n) && (i != 3 || n != 0)) SetNumber(i, n);
+            if (bits.Length != names.Length + 5 && bits.Length != names.Length + 6) return;
+            Options.PlagueEnabled = bits.Length == names.Length + 5 || bits[bits.Length - 1] == "1";
+            if (int.TryParse(bits[0], out int w)) Options.Width = w;
+            if (int.TryParse(bits[1], out int h)) Options.Height = h;
+            if (int.TryParse(bits[2], out int players)) Options.Players = players;
+            if (int.TryParse(bits[3], out int rounds)) Options.Rounds = rounds;
+            Options.FitBoard(keepHeight: Options.Height > Options.Width);
             Sound = bits[4] == "1";
             for (int i = 0; i < names.Length; i++)
             {

@@ -6,10 +6,15 @@ namespace Strategio
 {
     public sealed class Rules
     {
-        public const int Minimum = 4, Maximum = 64, MaxSeats = 16;
+        public const int Minimum = 8, Maximum = 64, MinSeats = 2, MaxSeats = 16;
+        public const int SquaresPerPlayer = 32, MinRounds = 4;
+        public bool PlagueEnabled = true;
+        public int MinSide => PlagueEnabled ? Minimum : 4;
+        public int MinDeal => PlagueEnabled ? MinRounds : 1;
         public int Width = 16, Height = 16, Players = 4, Rounds;
-        // Keep the original 25 x 25 deal. Smaller competitive boards need
-        // enough rounds for the players to build a wall and respond to it.
+        // A balanced set averages three squares per turn for each side.
+        // Automatic deals aim for 72% coverage, leaving room for walls.
+        public int MaxRounds => Math.Min(999, Width * Height / ((PlagueEnabled ? 6 : 1) * Players));
         public int Deal
         {
             get
@@ -17,16 +22,27 @@ namespace Strategio
                 if (Rounds > 0) return Rounds;
                 double perSeat = (double)Width * Height / Players;
                 int classic = Math.Max(1, (int)Math.Round(.12 * perSeat));
-                return Players == 1 ? classic : Math.Max(classic, Math.Min(7, (int)Math.Ceiling(perSeat / 5)));
+                return PlagueEnabled ? Math.Max(MinRounds, classic) :
+                    Math.Max(classic, Math.Min(7, (int)Math.Ceiling(perSeat / 5)));
             }
+        }
+        public void FitBoard(bool keepHeight = false)
+        {
+            Players = Math.Clamp(Players, MinSeats, MaxSeats);
+            Width = Math.Clamp(Width, MinSide, Maximum);
+            Height = Math.Clamp(Height, MinSide, Maximum);
+            int area = SquaresPerPlayer * Players;
+            if (PlagueEnabled && Width * Height < area)
+            {
+                if (keepHeight) Width = (area + Height - 1) / Height;
+                else Height = (area + Width - 1) / Width;
+            }
+            Rounds = Rounds <= 0 ? 0 : Math.Clamp(Rounds, MinDeal, MaxRounds);
         }
         public Rules Validated()
         {
             var r = (Rules)MemberwiseClone();
-            r.Width = Math.Clamp(Width, Minimum, Maximum);
-            r.Height = Math.Clamp(Height, Minimum, Maximum);
-            r.Players = Math.Clamp(Players, 1, MaxSeats);
-            r.Rounds = Math.Clamp(Rounds, 0, Math.Min(999, r.Width * r.Height / r.Players));
+            r.FitBoard(keepHeight: Height > Width);
             return r;
         }
     }
@@ -71,7 +87,7 @@ namespace Strategio
             for (int start = 0; start < order.Length; start += seats)
             {
                 for (int i = 0; i < seats; i++) choices[i] = i;
-                int pick = start == 0 || seats == 1 ? first : (previous + 1 + rng.Next(seats - 1)) % seats;
+                int pick = start == 0 ? first : (previous + 1 + rng.Next(seats - 1)) % seats;
                 choices[pick] = 0;
                 choices[0] = pick;
                 for (int i = 1; i < seats; i++)
@@ -88,13 +104,16 @@ namespace Strategio
         public int Seat => SeatAt(Math.Min(Turn, TotalTurns - 1));
         public int Round => Math.Min(Setup.Deal, Turn / Setup.Players + 1);
         public bool FinalRound => Round == Setup.Deal;
-        public bool Solo => Setup.Players == 1;
+        public bool PlagueWins => Finished && Setup.PlagueEnabled && Map.Plagued * Territory.Unit >= Map.Combined;
+        public bool PlayersWin => Finished && !PlagueWins;
+        public Plague.Growth LastGrowth => Turn == 0 ? Plague.Growth.None : history[Turn - 1].Growth;
+        public IReadOnlyList<Cell> LastBlack => Turn == 0 ? Array.Empty<Cell>() : history[Turn - 1].Black;
         public bool Finished => Turn >= TotalTurns;
         public int Filled { get; private set; }
         public bool Scouting { get; private set; }
-        public bool Reveal => Solo || Finished || Scouting;
+        public bool Reveal => Finished || Scouting;
         public bool CanAct => !Finished && !Scouting;
-        public bool CanUseTactics => CanAct && !Solo && !FinalRound;
+        public bool CanUseTactics => CanAct && !FinalRound;
         public bool CanPass => CanAct && !FinalRound;
         public int Remaining => TotalTurns - Turn;
         public IReadOnlyList<Shape> Bag => trays[Seat];
@@ -104,13 +123,22 @@ namespace Strategio
         public int LastPlaced => Turn > 0 && history[Turn - 1].Kind == Action.Place ? Turn : -1;
         public int LastActor => Turn > 0 ? history[Turn - 1].Actor : -1;
         public int[] Ranking => Enumerable.Range(0, Setup.Players).OrderByDescending(i => Map.Scores[i]).ToArray();
+        public int[] Winners
+        {
+            get
+            {
+                if (!PlayersWin) return Array.Empty<int>();
+                long best = Map.Scores.Max();
+                return Enumerable.Range(0, Setup.Players).Where(i => Map.Scores[i] == best).ToArray();
+            }
+        }
         public bool SingleFallback { get; private set; }
         public Shape Footprint => SingleFallback ? single : Hand;
         public int SiegeLeft(int seat) => SiegeLimit - attacks[seat];
         public int TileCount(int seat) => tiles[seat];
         public bool Fortified(int id) => shields.Contains(id);
         public int SizeOf(int id) => history[id - 1].Squares.Length;
-        public bool CanUndo => Turn > 0 && (Solo || (CanAct && !rewound && history[Turn - 1].Kind != Action.Scout));
+        public bool CanUndo => Turn > 0 && CanAct && !rewound && history[Turn - 1].Kind != Action.Scout;
         public int Approver => LastActor == Seat ? (Seat + 1) % Setup.Players : LastActor;
 
         enum Action { Place, Siege, Fortify, Scout, Pass }
@@ -121,6 +149,8 @@ namespace Strategio
             public bool Absorbed;
             public Shape Original, Oriented;
             public Cell[] Squares;
+            public Cell[] Black = Array.Empty<Cell>();
+            public Plague.Growth Growth;
         }
 
         static readonly Shape single = new Shape(new[] { new Cell(0, 0) });
@@ -128,6 +158,8 @@ namespace Strategio
         readonly List<Shape>[] trays;
         readonly HashSet<int> shields = new HashSet<int>();
         readonly int[] attacks, lastHit, lastTurn, tiles;
+        readonly Plague plague;
+        int unspent;
         bool rewound;
 
         public Match(Rules rules, int seed, int openingSeat = 0)
@@ -144,6 +176,11 @@ namespace Strategio
             trays = new List<Shape>[n];
             var deal = DealShapes(new Random(seed));
             for (int i = 0; i < n; i++) trays[i] = new List<Shape>(deal);
+            if (Setup.PlagueEnabled)
+            {
+                plague = new Plague(trays.SelectMany(t => t), seed, Setup);
+                unspent = deal.Sum(s => s.Cells.Length) * n;
+            }
             Refresh();
         }
 
@@ -163,8 +200,7 @@ namespace Strategio
                     sizes[k] = count == 1 ? 3 : 1 + (int)Math.Round(4.0 * j / (count - 1));
                 }
             }
-            // Even if everyone builds every turn, nobody can use the space
-            // reserved for a later player. Shrink the largest pieces first.
+            // Crowded classic games can use smaller boards and longer deals.
             int excess = sizes.Sum() - Board.Length / Setup.Players;
             for (int size = 5; size > 1 && excess > 0; size--)
                 for (int i = 0; i < rounds && excess > 0; i++)
@@ -174,7 +210,6 @@ namespace Strategio
             {
                 var cells = RandomPolyomino.Generate(size, rng);
                 var shape = new Shape(cells.Select(p => new Cell(p.x, p.y)));
-                // A five-long bar cannot fit on a 4 x 4 board.
                 if (Math.Max(shape.Width, shape.Height) > Math.Max(Setup.Width, Setup.Height))
                     shape = new Shape(new[] { new Cell(0, 0), new Cell(0, 1), new Cell(0, 2), new Cell(1, 2), new Cell(2, 2) });
                 result.Add(shape);
@@ -196,7 +231,7 @@ namespace Strategio
             if (anchor.x < 0 || anchor.y < 0 || anchor.x > Setup.Width - shape.Width || anchor.y > Setup.Height - shape.Height)
                 return false;
             foreach (var off in shape.Cells)
-                if (Board[anchor.x + off.x, anchor.y + off.y] >= 0) return false;
+                if (Board[anchor.x + off.x, anchor.y + off.y] != -1) return false;
             return true;
         }
         public bool CanPlace(Cell anchor) => CanAct && Fits(Footprint, anchor);
@@ -256,6 +291,15 @@ namespace Strategio
             lastTurn[seat] = Turn + 1;
             trays[seat].RemoveAt(Selected);
             history.Add(move);
+            if (plague != null)
+            {
+                // Reserve every unplayed human tile and at least one black
+                // square per remaining action, even at the custom round limit.
+                unspent -= move.Original.Cells.Length;
+                int capacity = Board.Length - Filled - Map.Plagued - unspent - Remaining;
+                move.Black = plague.Draw(Board, Turn, Map.Plagued, capacity, out move.Growth);
+                foreach (var p in move.Black) Board[p.x, p.y] = Plague.Black;
+            }
             rewound = false;
             Refresh();
         }
@@ -281,6 +325,7 @@ namespace Strategio
         {
             if (!CanUseTactics) return FinalRound ? "Final round. Place a shape." : "Tactics unavailable.";
             if (!fortify && SiegeLeft(Seat) == 0) return "No sieges left.";
+            if (InBounds(target) && Board[target.x, target.y] == Plague.Black) return "The Plague is permanent.";
             if (!InBounds(target) || PieceId[target.x, target.y] == 0) return "Choose a piece on the board.";
             int id = PieceId[target.x, target.y], owner = Board[target.x, target.y];
             if (fortify)
@@ -352,9 +397,11 @@ namespace Strategio
         // rewinding multiple multiplayer moves on a single approval.
         public bool Undo(int approvalSeat = -1)
         {
-            if (!CanUndo || (!Solo && approvalSeat != Approver)) return false;
+            if (!CanUndo || approvalSeat != Approver) return false;
             var move = history[Turn - 1];
             history.RemoveAt(Turn - 1);
+            if (plague != null) unspent += move.Original.Cells.Length;
+            foreach (var p in move.Black) Board[p.x, p.y] = -1;
             lastTurn[move.Actor] = move.PreviousTurn;
             switch (move.Kind)
             {

@@ -21,8 +21,10 @@ namespace Strategio
             }
             Render("Setup");
             Render("Rules", "F1");
-            Render("", "", 600, 783, true);
+            Render("", "", 669, 783, true);
             Render("Tactics");
+            Render("", "", 870, 783, true);
+            Render("Plague");
             Render("", "Escape");
             Render("", "Enter");
             Render("Play");
@@ -55,15 +57,59 @@ namespace Strategio
             Render("", "Enter");
             Render("Wide");
             app = new Table(r.Canvas) { Seed = 3 };
-            app.Options.Width = 4; app.Options.Height = 4; app.Options.Players = 1;
+            app.Options.Width = 8; app.Options.Height = 8; app.Options.Players = 2;
             Render("", "Enter");
-            Render("Solo");
+            Render("Duel");
             Render("Pass", "P");
-            Render("", "Enter");
+            while (!app.Game.FinalRound)
+            {
+                if (app.Game.Turn != 0) Render("", "P");
+                Render("", "Enter");
+            }
             Render("Final");
-            Render("", "", 780, 430, true);
+            void BuildNext(int start)
+            {
+                var m = app.Game;
+                int turn = m.Turn;
+                for (int i = 0; i < 64 && m.Turn == turn; i++)
+                {
+                    int pos = (i + start) % 64;
+                    var q = new Cell(pos % 8, pos / 8);
+                    if (!m.CanPlace(q)) continue;
+                    var pivot = q + m.Footprint.Pivot;
+                    Render("", "", (int)(426 + 90.5 * (pivot.x + .5)), (int)(81 + 90.5 * (pivot.y + .5)), true);
+                }
+                if (m.Turn == turn) throw new InvalidOperationException("Stalled during a duel.");
+            }
+            while (!app.Game.Finished) BuildNext(0);
             Render("Result");
-            if (!app.Game.Finished) throw new InvalidOperationException("The last turn did not end the game.");
+            if (!app.Game.PlagueWins) throw new InvalidOperationException("Missing Plague victory.");
+            bool tie = false, win = false;
+            for (int seed = 0; seed < 100 && !(tie && win); seed++)
+            {
+                app = new Table(r.Canvas) { Seed = seed };
+                app.Options.Width = app.Options.Height = 8;
+                app.Options.Players = 2;
+                Render("", "Enter");
+                while (!app.Game.Finished) BuildNext(seed + app.Game.Turn * 3);
+                if (!tie && app.Game.Map.Combined == Territory.Unit * app.Game.Map.Plagued)
+                {
+                    if (!app.Game.PlagueWins) throw new InvalidOperationException("The Plague must win ties.");
+                    Render("Equal");
+                    tie = true;
+                }
+                if (!win && app.Game.PlayersWin)
+                {
+                    Render("Victory");
+                    win = true;
+                }
+            }
+            if (!tie || !win) throw new InvalidOperationException("Missing result examples.");
+            app = new Table(r.Canvas) { Seed = 3 };
+            Render("", "", 432, 271, true);
+            Render("Classic");
+            Render("", "Enter");
+            if (app.Game.Setup.PlagueEnabled) throw new InvalidOperationException("Switch did not disable Plague.");
         }
     }
 }

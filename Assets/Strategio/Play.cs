@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using static System.MathF;
 using static Strategio.Canvas;
 
@@ -31,15 +32,15 @@ namespace Strategio
             page = Math.Max(0, Game.Selected / PerPage);
             if (Game.Finished) Open(Dialog.Results);
             else if (Game.SingleFallback) Note("No whole shape fits. Your move covers one square.");
-            else if (!Game.Solo && Game.LastActor == Game.Seat) Note(names[Game.Seat] + " starts the next round and plays again.");
+            else if (Game.LastActor == Game.Seat) Note(names[Game.Seat] + " starts the next round and plays again.");
             else if (Game.FinalRound) Note("Final round. Everyone places one last shape.");
         }
 
         void Undo(bool approved = false)
         {
             if (!Game.CanUndo) return;
-            if (!Game.Solo && !approved) { Open(Dialog.Consent); return; }
-            if (Game.Undo(Game.Solo ? -1 : Game.Approver))
+            if (!approved) { Open(Dialog.Consent); return; }
+            if (Game.Undo(Game.Approver))
             {
                 Open(Dialog.None);
                 Next();
@@ -111,6 +112,24 @@ namespace Strategio
             Tray();
         }
 
+        void PlagueStatus()
+        {
+            bool hot = Hover(409, 15, 222, 46);
+            c.Box(409, 15, 222, 46, 12, 0x0b111c);
+            c.Box(409, 15, 222, 46, 12, hot ? Ivory : 0x64748a, 1, 1.4f);
+            c.Obsidian(new Point(434, 38), new Point(15, 0), new Point(0, 15), 3);
+            c.Text("The Plague", 461, 38, 18, Silver, Bold);
+            c.Text(Game.Map.Plagued.ToString(), 615, 38, 21, Ivory, Bold, 1);
+            if (Hit(hot)) { returnTo = Dialog.None; Open(Dialog.Outbreak); }
+            string status = Game.LastGrowth == Plague.Growth.Seed ? "First seed" :
+                Game.LastGrowth == Plague.Growth.Jump ? "Outbreak" : "Spread";
+            if (Game.Reveal) status = "Players   " + Game.Map.Combined / Territory.Unit;
+            else if (Game.LastGrowth == Plague.Growth.Contained) status = "Contained";
+            else if (Game.Turn == 0) status = "Dormant";
+            else status += "   +" + Game.LastBlack.Count;
+            c.Text(status, 1157, 39, 18, Game.Reveal ? Ivory : Silver, Bold, 1);
+        }
+
         void Board()
         {
             const float cx = 788, cy = 443, space = 724;
@@ -121,6 +140,7 @@ namespace Strategio
             int span = Span(zoom);
             float step = space / span;
             bool area = Over(cx - space / 2, cy - space / 2, space, space);
+            if (Game.Setup.PlagueEnabled) PlagueStatus();
             if (Small(cx - 119, 39, "minus", zoom > 0, false, 18)) zoom--;
             if (Small(cx + 119, 39, "plus", zoom < maxZoom, false, 18)) zoom++;
             if (Small(cx + 172, 39, "fit", true, false, 18)) ResetView();
@@ -200,7 +220,16 @@ namespace Strategio
                     int owner = Game.Board[x, y], id = Game.PieceId[x, y];
                     int shade = (x + y) % 2 == 0 ? 0x314960 : 0x344c64;
                     c.Well(p, half, side, territory ? 0x172b42 : shade, x * 31 + y);
-                    if (territory)
+                    if (owner == Plague.Black)
+                    {
+                        bool recent = Game.LastBlack.Contains(new Cell(x, y));
+                        float scale = recent ? 1 + .14f * Sin(PI * bounce) : 1;
+                        c.Obsidian(p, half * scale, side * scale, x + 17 * y);
+                        if (recent && !territory)
+                            c.Box(p.X - half.X, p.Y - half.X, 2 * half.X, 2 * half.X, step * .11f, Silver,
+                                .78f + .2f * Sin(c.Time * 2), Math.Clamp(step * .052f, 1, 3));
+                    }
+                    else if (territory)
                     {
                         int seat = Game.Map.Owner[x, y];
                         if (seat >= 0)
@@ -258,6 +287,9 @@ namespace Strategio
                 hint = removing ? "No target in view. Try a larger shape or a touching rival." : "No unshielded friendly piece in view.";
             if (aimed > 0) hint = error ?? (fortifying ? "Click to shield this piece." : Game.Fortified(aimed) ? "Click to break this shield. The piece will stay." : "Click to remove this " + Game.SizeOf(aimed) + "-tile piece.");
             if (territory) hint = "Stars mark territory. Stripes show a split. Crosses score zero.";
+            if (Game.Setup.PlagueEnabled && Over(409, 15, 222, 46)) hint = "Click for rules. Beat its total together. The Plague wins ties.";
+            if (inGrid && Game.Board[target.x, target.y] == Plague.Black)
+                hint = "Permanent Plague tile. It scores only for the Plague.";
             if (inspect >= 0) hint = names[inspect] + "   /   " + (Game.Reveal ? Game.Map.Points(inspect) + " points" : Game.TileCount(inspect) + " tiles") + "     ·     N to toggle player numbers";
             if (active && inGrid)
             {
@@ -330,7 +362,7 @@ namespace Strategio
             c.Star(new Point(x + 247, 60), 10, Gold);
             string round = Game.Finished ? "FINISHED" : Game.Scouting ? "SCOUTING" : Game.FinalRound ? "FINAL ROUND" : "ROUND  " + Game.Round + "  /  " + Game.Setup.Deal;
             c.Text(round, x, 147, 17, Gold, Bold, 0, 2.4f);
-            if (!Game.Solo && !Game.Finished)
+            if (!Game.Finished)
             {
                 int next = Game.Scouting ? Game.Turn : Game.Turn + 1;
                 string label = next == Game.TotalTurns ? "Last turn" : "Next  " + names[Game.SeatAt(next)];
@@ -344,7 +376,7 @@ namespace Strategio
                 int seat = Game.Scouting ? Game.LastActor : Game.Seat;
                 Gem(new Point(x + 24, 233), 23, seat);
                 PlayerName(seat, x + 66, 226, w - 66, 31, Ivory, Serif);
-                string info = Game.Scouting ? "Review the map" : Game.FinalRound ? "Place a shape" : Game.Solo ? "Your turn" : "Your turn  ·  " + Game.SiegeLeft(seat) + (Game.SiegeLeft(seat) == 1 ? " siege left" : " sieges left");
+                string info = Game.Scouting ? "Review the map" : Game.FinalRound ? "Place a shape" : "Your turn  ·  " + Game.SiegeLeft(seat) + (Game.SiegeLeft(seat) == 1 ? " siege left" : " sieges left");
                 c.Text(info, x + 66, 258, 17, Muted);
             }
             c.Text("PLAYERS", x, 309, 15, Muted, Bold, 0, 2);
@@ -374,7 +406,7 @@ namespace Strategio
             }
             string mapButton = Game.Scouting ? "End scouting" : Game.Reveal ? (territory ? "Show pieces" : "Territory map") : "Scout territory";
             if (Button(x, 727, w, 56, mapButton, Game.Scouting, "map", Game.Reveal || Game.CanUseTactics)) ToggleMap();
-            if (Button(x, 798, w, 56, Game.Solo ? "Undo" : "Request undo", false, "undo", Game.CanUndo)) Undo();
+            if (Button(x, 798, w, 56, "Request undo", false, "undo", Game.CanUndo)) Undo();
         }
 
         void DrawShape(Shape shape, Point p, int seat, float maximum)
@@ -402,13 +434,18 @@ namespace Strategio
                 c.Text("Crosses", x, 441, 22, Gold, Bold);
                 c.Text("Trapped tiles worth zero", x, 476, 20, Ivory);
                 c.Line(new Point(x, 535), new Point(x + w, 535), 1, Edge);
-                c.Text("End scouting to hide the map", x, 599, 20, Muted);
-                c.Text("and hand over the board.", x, 630, 20, Muted);
+                if (Game.Setup.PlagueEnabled)
+                {
+                    c.Text("The Plague", x, 586, 22, Silver, Bold);
+                    c.Text("Black squares stay neutral", x, 621, 20, Ivory);
+                }
+                c.Text("End scouting to hide the map", x, 708, 20, Muted);
+                c.Text("and hand over the board.", x, 739, 20, Muted);
                 return;
             }
             if (Game.Finished)
             {
-                c.Text("Match complete", x, 194, 34, Ivory, Serif);
+                c.Text(Game.PlagueWins ? "The Plague wins" : "Match complete", x, 194, 34, Ivory, Serif);
                 if (Button(x, 252, w, 60, "See results", true)) Open(Dialog.Results);
                 if (Button(x, 334, w, 56, "New match")) { Game = null; Open(Dialog.None); }
                 return;
@@ -454,13 +491,9 @@ namespace Strategio
                 c.Text("Placement only", x + w / 2, 842, 18, Muted, Sans, .5f);
                 return;
             }
-            if (!Game.Solo)
-            {
-                bool built = Game.TileCount(Game.Seat) > 0;
-                if (Button(x, 727, 158, 56, removing ? "Cancel" : "Siege", false, removing ? "x" : "sword", built && Game.SiegeLeft(Game.Seat) > 0)) Aim(false);
-                if (Button(x + 170, 727, 158, 56, fortifying ? "Cancel" : "Fortify", false, fortifying ? "x" : "shield", built)) Aim(true);
-            }
-            else c.Text("Solo   /   Build your territory", x + w / 2, 757, 18, Muted, Sans, .5f);
+            bool built = Game.TileCount(Game.Seat) > 0;
+            if (Button(x, 727, 158, 56, removing ? "Cancel" : "Siege", false, removing ? "x" : "sword", built && Game.SiegeLeft(Game.Seat) > 0)) Aim(false);
+            if (Button(x + 170, 727, 158, 56, fortifying ? "Cancel" : "Fortify", false, fortifying ? "x" : "shield", built)) Aim(true);
             if (Button(x, 798, w, 56, "Pass turn")) Open(Dialog.Pass);
         }
 

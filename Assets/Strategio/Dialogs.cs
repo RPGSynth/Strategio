@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using static Strategio.Canvas;
 
 namespace Strategio
@@ -54,7 +53,7 @@ namespace Strategio
                         Sheet(600, 474, "Match length");
                         c.Text("Each player takes one turn per round.", 800, 372, 21, Muted, Sans, .5f);
                         c.Text("Rounds", 562, 457, 22, Ivory, Bold);
-                        Stepper(3, 827, 425, 210, Options.Validated().Deal, 1, MaxRounds);
+                        Stepper(3, 827, 425, 210, Options.Validated().Deal, Options.MinDeal, Options.MaxRounds);
                         c.Text((Options.Rounds == 0 ? "Automatic" : "Custom") + "   /   " + Options.Validated().Deal + " per player", 800, 535, 19, Gold, Sans, .5f);
                         if (Button(561, 595, 220, 56, "Automatic")) Options.Rounds = 0;
                         if (Button(801, 595, 236, 56, "Done", true) || escape || input.Key == "Enter") Open(Dialog.None);
@@ -62,18 +61,34 @@ namespace Strategio
                     }
                 case Dialog.Help:
                 case Dialog.Tactics:
+                case Dialog.Outbreak:
                     {
                         bool tactics = dialog == Dialog.Tactics;
-                        Sheet(910, 800, tactics ? "Tactics" : "How to play");
+                        bool outbreak = dialog == Dialog.Outbreak;
+                        Sheet(910, 800, outbreak ? "The Plague" : tactics ? "Tactics" : "How to play");
                         void Row(int index, string heading, string a, string b)
                         {
                             float y = 206 + index * 111;
-                            Gem(new Point(421, y), 13, index % 4);
+                            if (outbreak) c.Obsidian(new Point(421, y), new Point(14, 0), new Point(0, 14), index);
+                            else Gem(new Point(421, y), 13, index % 4);
                             c.Text(heading, 459, y, 23, Gold, Bold);
                             c.Text(a, 459, y + 34, 19.5f, Ivory);
                             c.Text(b, 459, y + 62, 19.5f, Ivory);
                         }
-                        if (!tactics)
+                        if (outbreak)
+                        {
+                            Row(0, "One enemy for the whole table", "Switch the Plague on or off before play. When on, it draws a copy",
+                                "from all starting trays after each turn, even a pass or a siege.");
+                            Row(1, "Block the spread", "The first black piece lands at random. Each new piece must touch",
+                                "black along an edge, with a " + Plague.JumpPercent + "% chance to start a distant outbreak.");
+                            Row(2, "Box it in", "A blocked draw retries smaller shapes. Seal every open edge",
+                                "to stop local growth. A jump or a broken wall can restart the spread.");
+                            Row(3, "Permanent black squares", "Each black tile scores one for the Plague, even inside a region.",
+                                "It never helps close a wall. You cannot claim, shield or remove it.");
+                            Row(4, "Survive together, win on points", "Your combined score must beat the Plague. It wins ties.",
+                                "If you survive, the highest score wins. Tied leaders share victory.");
+                        }
+                        else if (!tactics)
                         {
                             Row(0, "Take turns", "You each start with the same shapes. Everyone opens once per cycle,",
                                 "in a drawn order. The final round is placement only.");
@@ -84,7 +99,7 @@ namespace Strategio
                             Row(3, "Win the boundary", "Most distinct boundary tiles wins the empty cells. Tied leaders split",
                                 "them equally. Leaders keep their own interior tiles. Rivals score zero.");
                             Row(4, "Read the board", "Scroll to zoom, middle-drag to pan and press R to fit. N shows player",
-                                "numbers. The highest final score wins. Tied winners share victory.");
+                                "numbers. Highest score wins if you survive any active Plague.");
                         }
                         else
                         {
@@ -95,13 +110,14 @@ namespace Strategio
                             Row(2, "Fortify   /   G", "Spend a shape to shield one of your pieces. The next siege breaks",
                                 "its shield and leaves the piece in place. Shields cannot stack.");
                             Row(3, "Scout   /   T", "Tile counts are public. Spend a shape to see the scores and map.",
-                                "End scouting to hand over. Solo players can check the map freely.");
+                                "End scouting to hide the map before handing over.");
                             Row(4, "Pass or undo", "P discards a shape. U requests approval for the last move. Scouting",
-                                "and finished multiplayer matches are locked. Solo undo is unlimited.");
+                                "and finished matches are locked. Undo also rewinds any growth.");
                         }
-                        if (Button(543, 763, 240, 54, tactics ? "Basics" : "Tactics", false, "book"))
-                            Open(tactics ? Dialog.Help : Dialog.Tactics);
-                        if (Button(804, 763, 252, 54, "Got it", true) || escape || input.Key == "Enter" || input.Key == "F1") Open(returnTo);
+                        if (Button(398, 763, 182, 54, "Basics", false, null, tactics || outbreak)) Open(Dialog.Help);
+                        if (Button(593, 763, 182, 54, "Tactics", false, null, !tactics)) Open(Dialog.Tactics);
+                        if (Button(788, 763, 211, 54, "The Plague", false, null, !outbreak)) Open(Dialog.Outbreak);
+                        if (Button(1012, 763, 190, 54, "Got it", true) || escape || input.Key == "Enter" || input.Key == "F1") Open(returnTo);
                         break;
                     }
                 case Dialog.Consent:
@@ -124,6 +140,7 @@ namespace Strategio
                             if (Game.Scout())
                             {
                                 territory = true;
+                                placedAt = c.Time;
                                 removing = fortifying = false;
                                 notice = "";
                             }
@@ -146,7 +163,8 @@ namespace Strategio
                     break;
                 case Dialog.Pass:
                     Sheet(608, 356, "Pass this turn?");
-                    c.Text("Your selected shape will leave the tray.", 800, 449, 21, Muted, Sans, .5f);
+                    c.Text(Game.Setup.PlagueEnabled ? "Discard your shape. The Plague still gets a turn." :
+                        "Your selected shape will leave the tray.", 800, 449, 21, Muted, Sans, .5f);
                     if (Button(547, 523, 239, 57, "Cancel") || escape) Open(Dialog.None);
                     if (Button(805, 523, 245, 57, "Pass turn", true) || input.Key == "Enter")
                     {
@@ -159,12 +177,16 @@ namespace Strategio
                     {
                         var rank = Game.Ranking;
                         long best = Game.Map.Scores[rank[0]];
-                        int winners = rank.Count(i => Game.Map.Scores[i] == best);
-                        string title = rank.Length == 1 ? "Solo complete" : winners > 1 ? "Shared victory" : names[rank[0]] + " wins";
+                        int winners = Game.Winners.Length;
+                        string title = Game.PlagueWins ? "The Plague wins" : winners > 1 ? "Shared victory" : names[rank[0]] + " wins";
                         int h = 302 + 30 * rank.Length;
                         float y = 450 - h * .5f;
                         Sheet(768, h, title);
-                        c.Text(Game.Turn + " turns   /   " + Game.Filled + " tiles placed", 800, y + 152, 19, Muted, Sans, .5f);
+                        string summary = Game.Setup.PlagueEnabled
+                            ? "Players   " + Game.Map.Combined / Territory.Unit + "     /     The Plague   " + Game.Map.Plagued +
+                                (Game.Map.Combined == Game.Map.Plagued * Territory.Unit ? "     /     Plague wins ties" : "")
+                            : Game.Turn + " turns   /   " + Game.Filled + " tiles placed";
+                        c.Text(summary, 800, y + 152, 21, Game.Setup.PlagueEnabled ? Silver : Muted, Bold, .5f);
                         int place = 0;
                         for (int i = 0; i < rank.Length; i++)
                         {
@@ -173,8 +195,8 @@ namespace Strategio
                             float dy = y + 202 + i * 30;
                             c.Text(place.ToString(), 580, dy, 18, Muted, Bold, 1);
                             Gem(new Point(611, dy), 10, seat);
-                            PlayerName(seat, 638, dy, 295, 19, score == best ? Gold : Ivory);
-                            c.Text(Game.Map.Points(seat), 1036, dy, 19, score == best ? Gold : Ivory, Bold, 1);
+                            PlayerName(seat, 638, dy, 295, 19, Game.PlayersWin && score == best ? Gold : Ivory);
+                            c.Text(Game.Map.Points(seat), 1036, dy, 19, Game.PlayersWin && score == best ? Gold : Ivory, Bold, 1);
                         }
                         if (Button(459, y + h - 83, 202, 52, "View board") || escape) Open(Dialog.None);
                         if (Button(676, y + h - 83, 205, 52, "New match")) { Game = null; Open(Dialog.None); }

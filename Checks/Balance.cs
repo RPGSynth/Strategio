@@ -11,7 +11,7 @@ static class Balance
 {
     static int[] Finish(int size, int players, int seed, int rounds)
     {
-        var m = new Match(new Rules { Width = size, Height = size, Players = players, Rounds = rounds }, seed);
+        var m = new Match(new Rules { PlagueEnabled = false, Width = size, Height = size, Players = players, Rounds = rounds }, seed);
         var random = new Random(seed * 91 + 2);
         while (!m.Finished)
         {
@@ -67,7 +67,7 @@ static class Balance
             var wins = new double[setup.Item2];
             foreach (var leaders in results)
                 foreach (int seat in leaders) wins[seat] += 1.0 / leaders.Length;
-            int deal = new Rules { Width = setup.Item1, Height = setup.Item1, Players = setup.Item2, Rounds = setup.Item3 }.Deal;
+            int deal = new Rules { PlagueEnabled = false, Width = setup.Item1, Height = setup.Item1, Players = setup.Item2, Rounds = setup.Item3 }.Deal;
             Console.WriteLine($"{setup.Item1}x{setup.Item1}, {setup.Item2} seats, {deal} rounds, {results.Length} matches, {results.Count(r => r.Length > 1)} ties. Win share in opening order: "
                 + string.Join(", ", wins.Select(w => (w / results.Length).ToString("P1"))));
         }

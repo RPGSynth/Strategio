@@ -148,6 +148,11 @@ namespace Strategio
             float m = 1.09f + depth;
             Quad(p, x * m, y * m, color, alpha, 6, seed, depth, Time, -m, -m, m, m);
         }
+        public void Obsidian(Point p, Point x, Point y, float seed, float depth = 0)
+        {
+            float m = 1.09f + depth;
+            Quad(p, x * m, y * m, 0x040506, 1, 10, seed, depth, Time, -m, -m, m, m);
+        }
         public void Shade(Point p, Point x, Point y, float falloff, float opacity)
         {
             float m = 1 + falloff;

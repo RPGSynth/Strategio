@@ -10,6 +10,8 @@ namespace Strategio
         // The least common multiple of 1..16 makes every possible split exact.
         public const long Unit = 720720;
         public readonly long[] Scores;
+        public readonly int Plagued;
+        public readonly long Combined;
         public readonly int[,] SharedBy;
         public string Points(int seat) => (Scores[seat] / (decimal)Unit).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         public readonly int[,] Owner;
@@ -28,6 +30,7 @@ namespace Strategio
             bool Border(int x, int y) => x == 0 || y == 0 || x == w - 1 || y == h - 1;
             void Flood(int x, int y)
             {
+                // Black tiles neither close walls nor vote for territory.
                 if (seats[x, y] >= 0 || outside[x, y]) return;
                 outside[x, y] = true;
                 queue.Enqueue(new Cell(x, y));
@@ -35,6 +38,7 @@ namespace Strategio
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
                 {
+                    if (seats[x, y] == Plague.Black) Plagued++;
                     Occupied[x, y] = seats[x, y] >= 0;
                     Owner[x, y] = -1;
                     if (Border(x, y)) Flood(x, y);
@@ -110,6 +114,7 @@ namespace Strategio
                     foreach (var p in region)
                     {
                         int seat = seats[p.x, p.y];
+                        if (seat == Plague.Black) continue;
                         if (seat >= 0)
                         {
                             if (votes[seat] == best) Award(p.x, p.y, seat);
@@ -123,6 +128,7 @@ namespace Strategio
                         }
                     }
                 }
+            foreach (long score in Scores) Combined += score;
         }
     }
 

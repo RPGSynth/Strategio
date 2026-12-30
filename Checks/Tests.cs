@@ -5,7 +5,7 @@ using System.Reflection;
 using System.Collections.Generic;
 using Strategio;
 
-static class Tests
+static partial class Tests
 {
     static int checks;
     const long Unit = Territory.Unit;
@@ -114,7 +114,7 @@ static class Tests
         Check(!m.Place(a) && !m.Pass() && !m.Undo() && !m.Scout(), "Cannot spend twice during reveal");
         m.EndScout();
         Check(!m.Reveal && !m.CanUndo && m.Seat == 1, "No free intelligence via undo");
-        m = new Match(new Rules { Players = 2, Rounds = 2 }, 9);
+        m = new Match(new Rules { Players = 2, Rounds = 2, PlagueEnabled = false }, 9);
         Pick(m, 1); Check(m.Place(a), "Build first wall");
         Pick(m, 1); Check(m.Place(b), "Opponent shares an edge");
         Check(m.FinalRound && !m.Siege(a) && !m.Fortify(b) && !m.Scout() && !m.Pass(), "Last round construction only");
@@ -137,7 +137,7 @@ static class Tests
         foreach (int width in new[] { 4, 16, 25, 64 })
             for (int seed = 1; seed <= 10; seed++)
             {
-                var m = new Match(new Rules { Width = width, Height = width, Players = 2 }, seed);
+                var m = new Match(new Rules { Width = width, Height = width, Players = 2, PlagueEnabled = false }, seed);
                 // Repeat the original policy. Seat 2 only attacks or passes,
                 // unless a last-round placement is compulsory.
                 while (!m.Finished)
@@ -152,7 +152,7 @@ static class Tests
                 }
                 Check(m.Filled > 0 && m.Map.Scores.Sum() > 0 && m.SiegeLeft(1) == 3, "Forced scoreless draw defeated");
             }
-        var small = new Match(new Rules { Width = 4, Height = 4, Players = 16 }, 225);
+        var small = new Match(new Rules { Width = 4, Height = 4, PlagueEnabled = false, Players = 16 }, 225);
         for (int i = 0; i < 16; i++)
             Check(small.Seat == i && small.Hand.Cells.Length == 1 && Build(small), "Crowded board guarantees every seat a placement");
         Check(small.Finished && small.Filled == 16, "Sixteen players finish seed 225");
@@ -161,7 +161,7 @@ static class Tests
         int fallbacks = 0;
         for (int seed = 0; seed < 100; seed++)
         {
-            var m = new Match(new Rules { Width = 4, Height = 4, Players = 4, Rounds = 2 }, seed);
+            var m = new Match(new Rules { Width = 4, Height = 4, PlagueEnabled = false, Players = 4, Rounds = 2 }, seed);
             var rng = new Random(seed);
             while (!m.Finished)
             {
@@ -183,68 +183,66 @@ static class Tests
         var classic = new Match(original, 0);
         Check(classic.Remaining == 75 && classic.Bag.Count == 15, "Original deal, private trays");
         var extremes = new Rules { Width = -9, Height = 900, Players = 200, Rounds = 5000 }.Validated();
-        Check(extremes.Width == 4 && extremes.Height == 64 && extremes.Players == 16 && extremes.Deal == 16, "Bounds");
-        foreach (int count in Enumerable.Range(1, 16))
-            foreach (var size in new[] { (4, 4), (4, 64), (64, 4), (8, 17), (25, 25), (64, 64) })
-            {
-                var m = new Match(new Rules { Width = size.Item1, Height = size.Item2, Players = count }, count);
-                var originalBag = m.Bag.ToArray();
-                Check(originalBag.Sum(p => p.Cells.Length) * count <= m.Board.Length, "Total material fits");
-                var starters = new HashSet<int>();
-                for (int r = 0; r < m.Setup.Deal; r++)
+        Check(extremes.Width == 8 && extremes.Height == 64 && extremes.Players == 16 && extremes.Deal == 5, "Bounds");
+        foreach (bool enabled in new[] { false, true })
+            foreach (int count in Enumerable.Range(2, 15))
+                foreach (var size in new[] { (4, 4), (4, 64), (64, 4), (8, 17), (25, 25), (64, 64) })
                 {
-                    if (r % count == 0) starters.Clear();
-                    int start = m.SeatAt(r * count);
-                    Check(starters.Add(start), "No repeated opener in a cycle");
-                    if (count > 1 && r > 0) Check(start != m.SeatAt((r - 1) * count), "No consecutive repeat across cycles");
-                }
-                var moves = new int[count];
-                var rng = new Random(count);
-                for (int seat = 0; seat < count; seat++) Check(m.Tray(seat).SequenceEqual(originalBag), "Fair trays");
-                while (!m.Finished)
-                {
-                    int turn = m.Turn, actor = m.Seat;
-                    Check(moves[actor] == turn / count, "Rotating starter");
-                    Check(m.Bag.Count == m.Setup.Deal - moves[actor] && m.Filled < m.Board.Length, "Nobody skipped");
-                    Check(!m.Place(new Cell(-1, 0)) && !m.Siege(new Cell(-1, 0)), "Out of bounds");
-                    int empty = m.Filled;
-                    var shape = m.Footprint;
-                    Check(shape.Cells.Length >= 1 && shape.Cells.Length <= 5, "Piece size");
-                    var connected = new HashSet<Cell> { shape.Cells[0] };
-                    for (int i = 0; i < 5; i++)
-                        foreach (var p in shape.Cells)
-                            if (Cell.Sides.Any(d => connected.Contains(p + d))) connected.Add(p);
-                    Check(connected.Count == shape.Cells.Length, "Four-connected polyomino");
-                    Check(shape.Cells.SequenceEqual(shape.Rotate(true).Rotate(true).Rotate(true).Rotate(true).Cells)
-                        && shape.Cells.SequenceEqual(shape.Flip().Flip().Cells), "Shape transformations");
-                    if (!m.FinalRound && turn % 7 == 4) Check(m.Pass(), "Pass");
-                    else
+                    var m = new Match(new Rules { Width = size.Item1, Height = size.Item2, Players = count, PlagueEnabled = enabled }, count);
+                    var originalBag = m.Bag.ToArray();
+                    Check(originalBag.Sum(p => p.Cells.Length) * count <= m.Board.Length, "Total material fits");
+                    var starters = new HashSet<int>();
+                    for (int r = 0; r < m.Setup.Deal; r++)
                     {
-                        Check(Build(m, rng.Next(m.Board.Length)), "Auto-selected legal shape");
-                        Check(m.Filled == empty + shape.Cells.Length, "Place count");
-                        if (!m.Finished)
-                        {
-                            var p = Enumerable.Range(0, m.Board.Length).Select(i => new Cell(i % size.Item1, i / size.Item1))
-                                .First(q => m.Board[q.x, q.y] >= 0);
-                            var off = m.Footprint.Cells[0];
-                            Check(!m.Place(new Cell(p.x - off.x, p.y - off.y)), "Overlap rejected");
-                        }
+                        if (r % count == 0) starters.Clear();
+                        int start = m.SeatAt(r * count);
+                        Check(starters.Add(start), "No repeated opener in a cycle");
+                        if (count > 1 && r > 0) Check(start != m.SeatAt((r - 1) * count), "No consecutive repeat across cycles");
                     }
-                    moves[actor]++;
-                    Check(m.Turn == turn + 1 && m.Tray(actor).Count == m.Setup.Deal - moves[actor], "One action per turn");
-                    Check(m.Map.Scores.Sum() <= m.Board.Length * Unit, "Score cap");
-                    int assigned = m.Map.Owner.Cast<int>().Count(x => x >= 0) + m.Map.SharedBy.Cast<int>().Count(mask => mask != 0);
-                    Check(m.Map.Scores.Sum() == assigned * Unit, "Map matches exact scores");
+                    var moves = new int[count];
+                    var rng = new Random(count);
+                    for (int seat = 0; seat < count; seat++) Check(m.Tray(seat).SequenceEqual(originalBag), "Fair trays");
+                    while (!m.Finished)
+                    {
+                        int turn = m.Turn, actor = m.Seat;
+                        Check(moves[actor] == turn / count, "Rotating starter");
+                        Check(m.Bag.Count == m.Setup.Deal - moves[actor] && m.Filled < m.Board.Length, "Nobody skipped");
+                        Check(!m.Place(new Cell(-1, 0)) && !m.Siege(new Cell(-1, 0)), "Out of bounds");
+                        int empty = m.Filled;
+                        var shape = m.Footprint;
+                        Check(shape.Cells.Length >= 1 && shape.Cells.Length <= 5, "Piece size");
+                        var connected = new HashSet<Cell> { shape.Cells[0] };
+                        for (int i = 0; i < 5; i++)
+                            foreach (var p in shape.Cells)
+                                if (Cell.Sides.Any(d => connected.Contains(p + d))) connected.Add(p);
+                        Check(connected.Count == shape.Cells.Length, "Four-connected polyomino");
+                        Check(shape.Cells.SequenceEqual(shape.Rotate(true).Rotate(true).Rotate(true).Rotate(true).Cells)
+                            && shape.Cells.SequenceEqual(shape.Flip().Flip().Cells), "Shape transformations");
+                        if (!m.FinalRound && turn % 7 == 4) Check(m.Pass(), "Pass");
+                        else
+                        {
+                            Check(Build(m, rng.Next(m.Board.Length)), "Auto-selected legal shape");
+                            Check(m.Filled == empty + shape.Cells.Length, "Place count");
+                            if (!m.Finished)
+                            {
+                                var p = Enumerable.Range(0, m.Board.Length).Select(i => new Cell(i % m.Setup.Width, i / m.Setup.Width))
+                                    .First(q => m.Board[q.x, q.y] >= 0);
+                                var off = m.Footprint.Cells[0];
+                                Check(!m.Place(new Cell(p.x - off.x, p.y - off.y)), "Overlap rejected");
+                            }
+                        }
+                        moves[actor]++;
+                        Check(m.Turn == turn + 1 && m.Tray(actor).Count == m.Setup.Deal - moves[actor], "One action per turn");
+                        Check(m.Map.Combined + m.Map.Plagued * Unit <= m.Board.Length * Unit, "Score cap");
+                        Check(m.Map.Plagued == m.Board.Cast<int>().Count(x => x == Plague.Black), "Black count matches board");
+                        Check(enabled == (m.LastGrowth != Plague.Growth.None), "Plague follows match setting");
+                        int assigned = m.Map.Owner.Cast<int>().Count(x => x >= 0) + m.Map.SharedBy.Cast<int>().Count(mask => mask != 0);
+                        Check(m.Map.Scores.Sum() == assigned * Unit, "Map matches exact scores");
+                    }
+                    Check(m.Remaining == 0 && moves.All(k => k == m.Setup.Deal), "Everyone got all their turns");
+                    Check(!m.Place(new Cell(0, 0)) && !m.Siege(new Cell(0, 0)), "Final board locked");
+                    Check(!m.CanUndo, "Final turn locked");
                 }
-                Check(m.Remaining == 0 && moves.All(k => k == m.Setup.Deal), "Everyone got all their turns");
-                Check(!m.Place(new Cell(0, 0)) && !m.Siege(new Cell(0, 0)), "Final board locked");
-                if (m.Solo)
-                {
-                    while (m.CanUndo) Check(m.Undo(), "Solo undo");
-                    Check(!m.Undo() && m.Filled == 0 && m.Map.Scores.Sum() == 0 && m.Board.Cast<int>().All(n => n < 0)
-                        && m.Bag.SequenceEqual(originalBag), "Undo restores every piece, seat and score");
-                }
-            }
     }
 
     static void UI()
@@ -260,6 +258,12 @@ static class Tests
             Check(canvas.Count > 0 && canvas.Count % 6 == 0, "Valid mesh");
         }
         void Tap(int x, int y) => Frame("", x, y, true);
+        Check(app.Options.PlagueEnabled, "Plague starts on");
+        Tap(148, 567); Tap(148, 567); Tap(148, 567);
+        Tap(340, 626);
+        Check(app.Options.Players == 2 && app.Options.Width == 8 && app.Options.Height == 8, "Two-seat minimum via controls");
+        Tap(288, 565);
+        Check(app.Options.Players == 3 && app.Options.Width * app.Options.Height >= 96, "More players reserve more space");
         Tap(220, 420); Frame(text: "25"); Frame("Tab"); Frame(text: "25"); Frame("Tab"); Frame(text: "5"); Frame("Enter");
         Tap(450, 568); Tap(655, 325); Frame(text: "Alice"); Frame("Enter"); Frame("Escape");
         Check(app.Settings().Contains("Alice"), "Name editing");
@@ -270,6 +274,9 @@ static class Tests
         Tap(318, 673);
         var m = app.Game;
         Check(m != null && m.Remaining == 75, "Start using mouse");
+        Tap(525, 36); Tap(788, 443);
+        Check(m.Turn == 0 && m.Map.Plagued == 0, "Opening Plague help does not advance");
+        Frame("Escape");
         Tap(1364, 62); Tap(788, 443); Check(m.Turn == 0, "Pause blocks clicks"); Frame("Escape");
         Tap(1526, 563); Tap(1265, 239); Check(m.Selected == 9, "Tray navigation");
         Frame("E"); Frame("F"); var hand = m.Hand;
@@ -286,13 +293,23 @@ static class Tests
         Frame("Left"); Frame("Up"); Frame("R");
         Tap(1364, 62); Tap(745, 557); Tap(942, 541);
         Check(app.Game == null, "Return to setup");
+        Tap(452, 271);
+        Check(!app.Options.PlagueEnabled, "Switch off Plague");
+        var classic = app.Settings();
+        app = new Table(canvas) { Seed = 312 };
+        app.Restore(classic);
+        Check(!app.Options.PlagueEnabled, "Saved classic mode");
+        var old = new Table(canvas);
+        old.Restore("4|4|1|1|1|" + string.Join("|", Enumerable.Repeat("Player", 16)));
+        Check(old.Options.Players == 2 && old.Options.Width == 8 && old.Options.Height == 8 &&
+            old.Options.Deal == 4 && old.Options.PlagueEnabled, "Migrate solo settings");
         app.Options.Width = 4; app.Options.Height = 4; app.Options.Players = 16;
         Frame("Enter");
         int first = app.Game.OpeningSeat;
         Frame("P"); Frame("T"); Frame("X"); Frame("G");
         Check(app.Game.Turn == 0 && !app.Game.Reveal, "No non-build shortcuts in final round");
         for (int i = 0; i < 16; i++) Tap(516 + 181 * (i % 4), 171 + 181 * (i / 4));
-        Check(app.Game.Finished, "UI fills crowded board");
+        Check(app.Game.Finished && app.Game.PlayersWin && app.Game.Map.Plagued == 0, "UI fills crowded classic board");
         Tap(1020, 783);
         Check(app.Game.Turn == 0 && app.Game.OpeningSeat == (first + 1) % 16, "Rematch changes opener");
         app = new Table(canvas) { Seed = 312 };
@@ -319,8 +336,9 @@ static class Tests
 
     static void Main(string[] args)
     {
+        if (args.Contains("--plague")) { PlagueSimulation.Run(args.Contains("--holdout"), args.Contains("--longest")); return; }
         if (args.Contains("--balance")) { Balance.Run(args.Contains("--compare"), args.Contains("--holdout")); return; }
-        Score(); Combat(); Exploits(); Rounds(); UI();
-        Console.WriteLine($"{checks:N0} assertions passed, including 96 full matches, scoring fixtures and UI checks.");
+        Score(); Combat(); Exploits(); Rounds(); Outbreaks(); UI();
+        Console.WriteLine($"{checks:N0} assertions passed, including 180 full matches, scoring fixtures and UI checks.");
     }
 }
