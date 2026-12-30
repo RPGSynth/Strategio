@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>Strategio</AssemblyName>
+    <RootNamespace>Strategio</RootNamespace>
+    <Product>Strategio</Product>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>Strategio.ico</ApplicationIcon>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
+    <Compile Include="../Assets/Strategio/*.cs" />
+    <Compile Include="../Assets/scripts/Palette/RandomPolyomino.cs" />
+    <EmbeddedResource Include="../Assets/Strategio/Resources/*.bytes" />
+    <EmbeddedResource Include="vs.cso;ps.cso" />
+  </ItemGroup>
+  <Target Name="CompileShaders" BeforeTargets="PrepareForBuild"
+          Inputs="Draw.hlsl;../Assets/Strategio/Resin.hlsl;Compile.ps1" Outputs="vs.cso;ps.cso">
+    <Exec Command="powershell.exe -NoProfile -File &quot;$(MSBuildProjectDirectory)\Compile.ps1&quot;" />
+  </Target>
+</Project>

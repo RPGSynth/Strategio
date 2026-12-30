@@ -45,3 +45,10 @@ sysinfo.txt
 
 # === If you use IL2CPP / builds in repo root ===
 Il2CppBuildCache/
+
+
+Desktop/bin/
+Checks/bin/
+Desktop/*.cso
+!Desktop/Strategio.csproj
+!Checks/Checks.csproj

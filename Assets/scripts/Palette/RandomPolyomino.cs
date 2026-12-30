@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+#if UNITY_5_3_OR_NEWER
 using UnityEngine;
+#else
+using Vector2Int = Strategio.Cell;
+#endif
 
 public static class RandomPolyomino
 {
@@ -16,7 +20,7 @@ public static class RandomPolyomino
     // Generates a contiguous 4-connected polyomino of exactly `cellsCount` squares.
     public static Vector2Int[] Generate(int cellsCount, System.Random rng)
     {
-        cellsCount = Mathf.Max(1, cellsCount);
+        cellsCount = Math.Max(1, cellsCount);
 
         var cells = new HashSet<Vector2Int> { Vector2Int.zero };
         var frontier = new List<Vector2Int>();

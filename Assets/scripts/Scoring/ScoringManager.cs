@@ -25,14 +25,6 @@ public class ScoringManager : MonoBehaviour
 
     public ScoreResult LastResult { get; private set; }
 
-    static readonly Vector2Int[] N4 =
-    {
-        new Vector2Int( 1, 0),
-        new Vector2Int(-1, 0),
-        new Vector2Int( 0, 1),
-        new Vector2Int( 0,-1),
-    };
-
     Transform territoryRoot;
     readonly List<Renderer> territoryTiles = new();
     MaterialPropertyBlock mpb;
@@ -101,221 +93,18 @@ public class ScoringManager : MonoBehaviour
 
         int n = grid.settings.N;
         int playerCount = Mathf.Max(1, players.Count);
-        result.playerScores = new int[playerCount];
-        result.cellOwner = new int[n, n];
-        result.enclosedMask = new bool[n, n];
-        result.isPieceCell = new bool[n, n];
-
-        // Snapshot occupancy
-        int[,] occ = new int[n, n];
-        for (int x = 0; x < n; x++)
-            for (int y = 0; y < n; y++)
+        var seats = new int[n,n];
+        for (int x=0; x<n; x++)
+            for (int y=0; y<n; y++)
             {
-                occ[x, y] = state.GetPieceIdAtCell(new Vector2Int(x, y));
-                if (occ[x, y] > 0) result.isPieceCell[x, y] = true;
-                result.cellOwner[x, y] = -1;
+                int id = state.GetPieceIdAtCell(new Vector2Int(x,y));
+                seats[x,y] = state.TryGetOwner(id, out int owner) ? Mathf.Clamp(owner,0,playerCount-1) : -1;
             }
-
-        // 1) Flood free empty cells from border (pieces are walls)
-        bool[,] freeEmpty = new bool[n, n];
-        Queue<Vector2Int> q = new Queue<Vector2Int>();
-        void EnqueueIfEmpty(int x, int y)
-        {
-            if (occ[x, y] != -1) return;
-            if (freeEmpty[x, y]) return;
-            freeEmpty[x, y] = true;
-            q.Enqueue(new Vector2Int(x, y));
-        }
-
-        for (int x = 0; x < n; x++)
-        {
-            EnqueueIfEmpty(x, 0);
-            EnqueueIfEmpty(x, n - 1);
-        }
-        for (int y = 0; y < n; y++)
-        {
-            EnqueueIfEmpty(0, y);
-            EnqueueIfEmpty(n - 1, y);
-        }
-
-        while (q.Count > 0)
-        {
-            var c = q.Dequeue();
-            foreach (var d in N4)
-            {
-                int nx = c.x + d.x;
-                int ny = c.y + d.y;
-                if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
-                EnqueueIfEmpty(nx, ny);
-            }
-        }
-
-        // 2) Determine enclosed pieces (no contact with freeEmpty or edge)
-        bool[,] enclosedMask = new bool[n, n]; // true if enclosed (piece or empty)
-        bool IsOutside(int x, int y) => x < 0 || y < 0 || x >= n || y >= n;
-
-        for (int x = 0; x < n; x++)
-        {
-            for (int y = 0; y < n; y++)
-            {
-                if (occ[x, y] == -1)
-                {
-                    if (!freeEmpty[x, y])
-                        enclosedMask[x, y] = true; // enclosed empty
-                    continue;
-                }
-
-                bool touchesFree = false;
-                foreach (var d in N4)
-                {
-                    int nx = x + d.x;
-                    int ny = y + d.y;
-                    if (IsOutside(nx, ny))
-                    {
-                        touchesFree = true;
-                        break;
-                    }
-                    if (freeEmpty[nx, ny])
-                    {
-                        touchesFree = true;
-                        break;
-                    }
-                }
-
-                enclosedMask[x, y] = !touchesFree;
-                result.enclosedMask[x, y] = enclosedMask[x, y];
-            }
-        }
-
-        // 3) Score free piece cells directly
-        for (int x = 0; x < n; x++)
-        {
-            for (int y = 0; y < n; y++)
-            {
-                if (occ[x, y] <= 0) continue;
-                if (enclosedMask[x, y]) continue;
-                if (state.TryGetOwner(occ[x, y], out int owner))
-                {
-                    owner = Mathf.Clamp(owner, 0, playerCount - 1);
-                    result.playerScores[owner] += 1;
-                    result.cellOwner[x, y] = owner;
-                }
-            }
-        }
-
-        // 4) Process enclosed components (empty + enclosed pieces)
-        bool[,] visited = new bool[n, n];
-
-        for (int x = 0; x < n; x++)
-        {
-            for (int y = 0; y < n; y++)
-            {
-                if (!enclosedMask[x, y] || visited[x, y]) continue;
-
-                List<Vector2Int> cells = new List<Vector2Int>();
-                Dictionary<int, int> ownerBoundaryCounts = new Dictionary<int, int>();
-                HashSet<Vector2Int> countedBoundaryCells = new HashSet<Vector2Int>();
-
-                // BFS over enclosed cells
-                Queue<Vector2Int> cq = new Queue<Vector2Int>();
-                cq.Enqueue(new Vector2Int(x, y));
-                visited[x, y] = true;
-
-                while (cq.Count > 0)
-                {
-                    var c = cq.Dequeue();
-                    cells.Add(c);
-
-                    foreach (var d in N4)
-                    {
-                        int nx = c.x + d.x;
-                        int ny = c.y + d.y;
-                        if (IsOutside(nx, ny))
-                            continue;
-
-                        if (enclosedMask[nx, ny])
-                        {
-                            if (!visited[nx, ny])
-                            {
-                                visited[nx, ny] = true;
-                                cq.Enqueue(new Vector2Int(nx, ny));
-                            }
-                        }
-                        else
-                        {
-                            // boundary: count piece cells outside this enclosed region
-                            if (occ[nx, ny] > 0)
-                            {
-                                var boundaryCell = new Vector2Int(nx, ny);
-                                if (countedBoundaryCells.Add(boundaryCell))
-                                {
-                                    if (state.TryGetOwner(occ[nx, ny], out int owner))
-                                    {
-                                        if (!ownerBoundaryCounts.ContainsKey(owner))
-                                            ownerBoundaryCounts[owner] = 0;
-                                        ownerBoundaryCounts[owner] += 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Determine majority boundary owner
-                int bestOwner = -1;
-                int bestCount = -1;
-                bool tie = false;
-                foreach (var kvp in ownerBoundaryCounts)
-                {
-                    if (kvp.Value > bestCount)
-                    {
-                        bestCount = kvp.Value;
-                        bestOwner = kvp.Key;
-                        tie = false;
-                    }
-                    else if (kvp.Value == bestCount)
-                    {
-                        tie = true;
-                    }
-                }
-
-                if (bestOwner < 0 || tie) continue; // no boundary owner or tie: nobody claims enclosed cells
-
-                bestOwner = Mathf.Clamp(bestOwner, 0, playerCount - 1);
-
-                foreach (var c in cells)
-                {
-                    // If this is an empty cell, award it to the boundary owner.
-                    // If this is a piece cell: remove from the original owner's score; award only if the captor already owns it.
-                    if (!result.isPieceCell[c.x, c.y])
-                    {
-                        result.playerScores[bestOwner] += 1;
-                        result.cellOwner[c.x, c.y] = bestOwner;
-                    }
-                    else
-                    {
-                        int pieceOwner = -1;
-                        if (state.TryGetOwner(occ[c.x, c.y], out int po))
-                            pieceOwner = Mathf.Clamp(po, 0, playerCount - 1);
-
-                        if (pieceOwner == bestOwner && pieceOwner >= 0)
-                        {
-                            // Captor owns the piece: keep the point.
-                            result.playerScores[bestOwner] += 1;
-                            result.cellOwner[c.x, c.y] = bestOwner;
-                        }
-                        else
-                        {
-                            // Captured from someone else: no one scores; keep original for overlay color.
-                            result.cellOwner[c.x, c.y] = pieceOwner;
-                        }
-                    }
-
-                    result.enclosedMask[c.x, c.y] = true;
-                }
-            }
-        }
-
+        var map = new Strategio.Territory(seats,playerCount);
+        result.playerScores = map.Scores;
+        result.cellOwner = map.Owner;
+        result.enclosedMask = map.Enclosed;
+        result.isPieceCell = map.Occupied;
         return result;
     }
 
