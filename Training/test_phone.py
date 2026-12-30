@@ -22,13 +22,13 @@ class TunnelTests(unittest.TestCase):
 
 
 class PhoneTests(unittest.TestCase):
-    def publish(self, step):
+    def publish(self, step, credit=.5):
         # Match the trainer's observation width and 24-candidate checkpoint.
         with torch.random.fork_rng(devices=[]):
             torch.manual_seed(step)
             model = Network(20, 24)
             torch.save(dict(version=CHECKPOINT_VERSION, counts=dict(step=step, games=step * 10),
-                            metrics=dict(eval_win=.5, eval_games=32), model=model.state_dict()),
+                            metrics=dict(eval_win=credit, eval_games=32), model=model.state_dict()),
                        self.run / "best.pt")
 
     def setUp(self):
@@ -162,6 +162,21 @@ class PhoneTests(unittest.TestCase):
         self.assertEqual(self.call("status"), refreshed)
         advanced = self.call("move", slot=0, kind=3, transform=0, x=0, y=0, revision=moved["revision"])
         self.assertEqual(advanced["state"]["policyStep"], 50)
+
+    def test_champion_step_drives_refresh_and_new_watch_matches(self):
+        first = self.call("start", width=8, height=8, plague=True, watch=True)
+        self.publish(30, credit=None)
+        refreshed = self.call("refresh")
+        self.assertEqual(refreshed["revision"], first["revision"])
+        self.assertEqual(refreshed["state"], first["state"])
+        self.assertEqual(refreshed["policy"]["step"], 30)
+        self.assertEqual(refreshed["policy"]["games"], 300)
+        played = self.call("next", revision=first["revision"])
+        self.assertEqual(played["state"]["policyStep"], 30)
+        self.publish(40)
+        next_game = self.call("start", width=8, height=8, plague=False, watch=True, revision=played["revision"])
+        self.assertEqual(next_game["policy"]["step"], 40)
+        self.assertEqual(next_game["state"]["policyStep"], 40)
 
 
 if __name__ == "__main__":

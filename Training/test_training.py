@@ -14,7 +14,8 @@ import torch
 from arena import Arena, row_bytes, sample_board
 from monitor import _Run
 from network import CHECKPOINT_VERSION, Inference, Network
-from train import CudaUpdate, EVAL_RULES, Replay, resume_champion, search_schedule, update
+from championship import MatchPredictions, benchmark, score_series
+from train import CudaUpdate, EVAL_RULES, Replay, challenge, search_schedule, update
 
 
 class Tests(unittest.TestCase):
@@ -34,34 +35,125 @@ class Tests(unittest.TestCase):
             self.assertEqual(state["recent"]["plague_games"], 5)
             self.assertEqual(state["recent"]["plague_wins"], 4)
 
-    def test_resume_champion(self):
+    def test_championship(self):
         with TemporaryDirectory() as folder:
-            a = Namespace(run=Path(folder), actors=4, candidates=4, max_side=8)
+            a = Namespace(run=Path(folder), eval_seed=71)
+            champion = a.run / "best.pt"
+            latest = a.run / "latest.pt"
+            counts = dict(step=10, updates=5)
+            metrics = dict(best_eval=1., best_step=5, eval_win=1., eval_step=5, entropy=2.)
+            previous = dict(version=CHECKPOINT_VERSION, counts=dict(step=5, updates=2),
+                            metrics=metrics.copy(), model={"weight": torch.tensor([1.])})
+            torch.save(previous, champion)
+            original = champion.read_bytes()
+
+            def save():
+                torch.save(dict(version=CHECKPOINT_VERSION, counts=counts, metrics=metrics,
+                                model={"weight": torch.tensor([2.])}), latest)
+
+            with patch("train.benchmark") as evaluate:
+                # The old 100% baseline does not carry over to the championship.
+                evaluate.return_value = dict(eval_win=.5, eval_wins=1, eval_losses=1,
+                                             eval_ties=0, eval_plague_losses=2, eval_games=4)
+                challenge(a, None, counts, metrics, save)
+                self.assertEqual(evaluate.call_args.args[2]["model"]["weight"].item(), 1.)
+                self.assertNotIn("best_eval", metrics)
+                self.assertEqual(metrics["entropy"], 2.)
+                self.assertFalse(metrics["eval_promoted"])
+                self.assertEqual(champion.read_bytes(), original)
+                challenge(a, None, counts, metrics, save)
+                evaluate.assert_called_once()  # a resume does not reroll a tied challenge
+
+                counts.update(step=11, updates=6)
+                evaluate.return_value.update(eval_win=0., eval_wins=0, eval_losses=2)
+                challenge(a, None, counts, metrics, save)
+                self.assertEqual(champion.read_bytes(), original)
+                self.assertEqual(metrics["best_step"], 5)
+
+                counts.update(step=12, updates=7)
+                evaluate.return_value.update(eval_win=1., eval_wins=2, eval_losses=0)
+                challenge(a, None, counts, metrics, save)
+                self.assertTrue(metrics["eval_promoted"])
+                self.assertEqual(metrics["best_step"], 12)
+                self.assertEqual(champion.read_bytes(), latest.read_bytes())
+                challenge(a, None, counts, metrics, save)
+                self.assertEqual(evaluate.call_count, 3)
+                counts.update(step=13, updates=8)
+                evaluate.return_value.update(eval_win=None, eval_wins=0, eval_losses=0,
+                                             eval_plague_losses=4)
+                challenge(a, None, counts, metrics, save)
+                self.assertEqual(evaluate.call_args.args[2]["counts"]["step"], 12)
+                self.assertEqual(metrics["best_step"], 12)
+                self.assertFalse(metrics["eval_promoted"])
+                self.assertEqual(len({call.args[3] for call in evaluate.call_args_list}), 4)
+
+    def test_first_champion(self):
+        with TemporaryDirectory() as folder:
+            a = Namespace(run=Path(folder))
+            counts, metrics = dict(step=0, updates=0), {}
+            latest = a.run / "latest.pt"
             path = a.run / "best.pt"
-            model = Network(a.max_side, a.candidates)
-            net = Inference(model, a.actors, row_bytes(a), torch.device("cpu"), False)
-            incumbent = Network(a.max_side, a.candidates)
-            incumbent.policy[-1].bias.detach().fill_(1)
-            torch.save(dict(version=CHECKPOINT_VERSION, model=incumbent.state_dict(), optimizer={"step": 18},
-                            counts={"step": 20, "games": 101}, metrics={"eval_win": .95, "eval_rules": EVAL_RULES - 1}), path)
-            old = dict(best_eval=.95, best_step=20, eval_win=.8, eval_step=30, eval_rules=EVAL_RULES - 1, entropy=2.)
-            result = dict(eval_win=.75, eval_rules=EVAL_RULES, eval_games=4)
-            with patch("train.benchmark", return_value=result) as evaluate:
-                metrics = old.copy()
-                resume_champion(a, net, metrics)
-                self.assertEqual(evaluate.call_args.args[1].model.policy[-1].bias.item(), 1)
-                self.assertEqual(model.policy[-1].bias.item(), 0)
-                self.assertEqual(metrics, dict(best_eval=.75, best_step=20, entropy=2.))
-                # The last saved training state might still contain the old rating.
-                resume_champion(a, net, old)
-                evaluate.assert_called_once()
-                self.assertEqual(old, metrics)
-            saved = torch.load(path, weights_only=True)
-            self.assertEqual(saved["counts"], dict(step=20, games=101))
-            self.assertEqual(saved["optimizer"], dict(step=18))
-            self.assertEqual(saved["metrics"], dict(result, eval_step=20, best_eval=.75, best_step=20))
-            for name, value in incumbent.state_dict().items():
-                self.assertTrue(torch.equal(saved["model"][name], value))
+            with patch("train.benchmark") as evaluate:
+                challenge(a, None, counts, metrics, lambda: self.fail("Saved untrained model"))
+                self.assertFalse(path.exists())
+                counts.update(step=20, updates=2)
+                challenge(a, None, counts, metrics, lambda: torch.save(counts, latest))
+                self.assertEqual(torch.load(path, weights_only=True), counts)
+                self.assertNotIn("eval_win", metrics)
+                self.assertEqual(metrics["best_step"], 20)
+                evaluate.assert_not_called()
+
+    def test_challenge_scoring(self):
+        modes = np.repeat([True, False, True, False], 2)
+        result = score_series(np.array([1, 2, 1, 1, 4, 4, 3, 3]), modes)
+        self.assertEqual(result["eval_wins"], 3)
+        self.assertEqual(result["eval_losses"], 1)
+        self.assertEqual(result["eval_win"], .75)
+        self.assertEqual(result["eval_ties"], 2)
+        self.assertEqual(result["eval_plague_losses"], 2)
+        self.assertEqual(result["eval_plague"], 1.)
+        self.assertEqual(result["eval_classic"], .5)
+        self.assertIsNone(score_series(np.array([3, 4]), modes[:2])["eval_win"])
+        with self.assertRaises(ValueError):
+            score_series(np.array([0, 1]), modes[:2])
+        with self.assertRaises(ValueError):
+            score_series(np.array([1, 1]), np.array([True, False]))
+
+    def test_pair_routing(self):
+        a = Namespace(actors=6, max_side=8, candidates=4)
+        class Net:
+            def __init__(self, value):
+                self.inputs = np.empty((2, row_bytes(a)), np.uint8)
+                self.value = value
+
+            def predict(self, obs):
+                self.last_batch = obs.copy()
+                return np.full((2, 6), self.value, np.float32)
+
+        match = MatchPredictions(a, Net(1), Net(2))
+        obs = np.zeros((6, row_bytes(a)), np.uint8)
+        # Repeated seats, unequal groups, partial chunks, parked games.
+        match.set_roots(np.array([0, 0, 1, 0, -1, 1]))
+        np.testing.assert_array_equal(match.predict(obs)[:, 0], [1, 2, 2, 2, 0, 1])
+        match.set_roots(np.array([0, 1, 0, 1, -1, 0]))
+        np.testing.assert_array_equal(match.predict(obs)[:, 0], [1, 1, 1, 1, 0, 2])
+
+    def test_identical_models_tie_on_paired_deals(self):
+        a = Namespace(actors=16, max_side=10, min_side=8, sims=4, candidates=12, threads=2, plague_rate=.5)
+        torch.set_num_threads(1)
+        torch.manual_seed(55)
+        model = Network(a.max_side, a.candidates)
+        net = Inference(model, 8, row_bytes(a), torch.device("cpu"), False)
+        incumbent = dict(model=deepcopy(model.state_dict()), counts=dict(step=17))
+        result = benchmark(a, net, incumbent, 1221)
+        self.assertEqual(result["eval_wins"], result["eval_losses"])
+        self.assertEqual(result["eval_plague_games"], 8)
+        self.assertEqual(result["eval_classic_games"], 8)
+        self.assertEqual(result["eval_opponent"], 17)
+        self.assertEqual(result["eval_sims"], a.sims)
+        for key, tensor in model.state_dict().items():
+            self.assertTrue(torch.equal(incumbent["model"][key], tensor))
+
 
     def test_rewards(self):
         a = Namespace(actors=4, candidates=4, max_side=8, replay=128)

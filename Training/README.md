@@ -58,7 +58,7 @@ Use a different directory to start from scratch. Increase the lifetime target to
 
 ## Watch or play the best policy on a phone
 
-Run a benchmark first so the training directory contains `best.pt`. The game server uses the same Python environment with one extra dependency. From the repository root on Windows, these commands start a local game and print your private address.
+Wait for the first trained champion to be saved as `best.pt`. The game server uses the same Python environment with one extra dependency. From the repository root on Windows, these commands start a local game and print your private address.
 
 ```powershell
 python -m pip install "waitress>=3.0.2,<4"
@@ -82,7 +82,7 @@ Open the **entire link**, including its private key, on the phone. Keep it priva
 - To attack or reinforce, open Tactics, preview your placement and tap a highlighted piece next to it. An attack keeps your new piece and removes a rival or black shape up to its size. Losing a piece leaves the player's other pieces open to attack immediately. Reinforcement sacrifices the adjacent shape for a permanent, non-stacking shield on one of your pieces or a black piece. On a shielded target, switch between **Break** and **Pierce** before confirming. Break removes the shield alone. Pierce destroys the shield and piece together.
 - Every tactic uses the current turn. Attacking, breaking, piercing or reinforcing a **black piece** costs no future turns. Attacking a rival, breaking a rival's shield or reinforcing your own piece costs one future turn. Piercing a rival costs two future turns. In the penultimate round, only black pieces can be pierced.
 - **Pass** and **Scout** preview the shape you will spend. Both cost this turn. Scout also shows exact scores and the territory map. The AI sees scores for free. In the final round each seat must build or serve an automatic skip.
-- **Refresh policy** loads the highest benchmark scorer from `best.pt` without resetting the match. The next computer move uses the loaded weights. A new duel also reloads the leader. All sessions on this server share that policy. On the PC, both phone AIs run 16 Monte Carlo simulations per move over up to 24 choices at each position. The search uses the loaded policy and value estimates, samples hypothetical Plague draws and plays the most visited move. Only the chosen move affects the live board. The displayed benchmark is the trainer's credit against its fixed random builder, with half credit for shared wins.
+- **Refresh policy** loads the reigning champion from `best.pt` without resetting the match. The next computer move uses the loaded weights. A new duel also reloads the champion. All sessions on this server share that policy. On the PC, both phone AIs run 16 Monte Carlo simulations per move over up to 24 choices at each position. The search uses the loaded policy and value estimates, samples hypothetical Plague draws and plays the most visited move. Only the chosen move affects the live board. The dashboard identifies the loaded champion by training step and highlights the refresh button when a challenger has taken the title.
 - **Sync** recovers the current position if a connection drops. The last eight browser sessions are held in memory. Restarting the server clears them and rotates the key. It also changes the address for remote play.
 - To close the game and tunnel, use `.\Training\Phone.ps1 -Mode Stop`. This leaves the trainer running. The server ends automatically after 12 hours by default. Set `-Hours` from 1 to 48 at launch. The PC must stay awake and connected. The game also works with a finished run.
 - Use `-Run` for another experiment or `-Python` for a specific interpreter. The launcher accepts `-Packages` for an isolated Waitress install. The temporary link and service logs are in the run's ignored `phone` directory. Never commit this directory or share its files.
@@ -106,20 +106,25 @@ python Training/test_phone.py
 - The policy learns from root visit counts. Early moves sample those counts directly. The second half raises them to the power 2.5 to favour stronger moves. The value head predicts both terminal outcomes. A win is +1, a loss is −1 and a shared first place is 0 for each. A Plague victory gives both players −1, including when the Plague ties the leader.
 - Only completed trajectories enter the 65,536-position replay buffer. AdamW optimizes policy cross-entropy, squared value error and a small entropy bonus. Each .NET worker exchanges data with PyTorch through a fixed-size shared-memory buffer and pipe signals. GPU runs use BF16 autocasting and CUDA graph replay for inference and gradient computation. Losses and gradient norm are checked before each optimizer step.
 
-## Checkpoints and benchmarks
+## Checkpoints and championship matches
 
-`latest.pt` stores the network, optimizer, counters, configuration and metrics. The launcher saves every 500 batches by default (2,000 with Turbo), every 90 seconds if sooner, and on a clean stop. Resuming starts fresh games and refills replay. Partially played matches and replay entries are transient. `best.pt` keeps the checkpoint with the highest measured benchmark credit. Logs and weights stay outside Git.
+`latest.pt` stores the network, optimizer, counters, configuration and metrics. The launcher saves every 500 batches by default (2,000 with Turbo), every 90 seconds if sooner, after each challenge and on a clean stop. Resuming starts fresh games and refills replay. Partially played matches and replay entries are transient. `best.pt` holds the reigning champion. Logs and weights stay outside Git.
 
-Strategio 4.6 keeps **checkpoint version 3**. Older checkpoint formats are incompatible. Both the trainer and the phone server check the format before loading. On resume, the trainer re-evaluates the saved champion on the longer deals before comparing benchmark scores. Lifetime counts still include earlier games. To start fresh, use a new folder for both programs, for example `-Run .\Training\runs\tactics`.
+Strategio 4.6 keeps **checkpoint version 3**. Both the trainer and the phone server check the format before loading. Existing champions defend their title on the current rules. Their old benchmark percentages have no bearing on the result. A new run installs the first trained checkpoint at evaluation time as its initial champion. To start fresh, use a new folder for both programs, for example `-Run .\Training\runs\tactics`.
+
+The Windows launcher schedules a challenge every 1,000 move batches multiplied by the chosen search interval. Turbo uses 12,000 batches. A newer unevaluated checkpoint also challenges on resume and at a normal finish. Self-play pauses briefly so both networks stay fixed. Championship positions and outcomes stay out of training and its game counters.
+
+- The default series has 256 games on 128 new deals, half Classic and half Plague. Both AIs play both seats on every deal. Swapping seats preserves the opening player, board dimensions, starting pieces and random seeds. Smaller runs use the largest even number of games up to the actor count, with at least one pair. The Plague share follows `--plague-rate` rounded to whole pairs.
+- Each AI controls its full search tree on its own turn, including simulated replies. The worker tracks the real acting seat even on repeated turns or skips. Both sides use the same search budget on every decision and play their most visited move, as on the phone.
+- **More outright wins takes the title.** A shared first place awards neither side a win. A Plague victory defeats both players. If outright wins are equal, the champion stays. The PC dashboard shows all four counts and the challenger's fraction of decisive games. Each series stands alone.
+- The trainer publishes a winner by replacing `best.pt` atomically. The phone loads it on the next new game or when you tap **Refresh policy**. The latest challenger continues training even after a loss.
 
 To measure the Plague against two copies of a fixed saved policy, run `python Training/measure_plague.py --games 250` with the phone engine built and the phone dependencies available. Use `--checkpoint` to select a different weights file and `--simulations 0` to compare against the raw policy on the same deals. The output separates black tiles from the Plague’s territory points. The [historical balance report](../Docs/Plague-balance.md) compares the two modes under earlier rules.
 
-Every 1,000 batches times the chosen search interval the launcher evaluates the raw policy without tree search on paired test deals, switching seats. The opponent chooses a random legal build from the candidate set. Win credit is 1 for outright victory, 0.5 for shared first and 0 for defeat, including Plague victories. The dashboard reports average credit. This is a simple baseline. Once a policy scores 100% it cannot be overtaken on that benchmark. Use fresh seeds and stronger opponents before drawing conclusions about human play.
-
-For a separate benchmark of the latest checkpoint with fresh deals after stopping the trainer, run the following command. This example matches the launcher dimensions.
+For a separate read-only series between `latest.pt` and `best.pt` after stopping the trainer, run the following command. Set `--eval-seed` to the recorded series seed to replay the same deals. This command never promotes a model.
 
 ```powershell
-python Training/train.py --run Training/runs/duels --evaluate --actors 256 --min-side 8 --max-side 20 --eval-seed 950117
+python Training/train.py --run Training/runs/duels --evaluate --actors 256 --sims 16 --min-side 8 --max-side 20 --eval-seed 950117
 ```
 
 ## Verification and customization

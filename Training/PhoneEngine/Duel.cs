@@ -119,11 +119,8 @@ sealed class Duel
             leaf.Evaluate(null, rng, training: true);
             leaf.Backup();
         }
-        int best = 0;
-        for (int i = 1; i < candidates.Count; i++)
-            if (candidates.VisitsAt(i) > candidates.VisitsAt(best)) best = i;
         leaf = null;
-        return new { index = best };
+        return new { index = candidates.MostVisited() };
     }
 
     int Index(Cell p) => p.y * game.Setup.Width + p.x;

@@ -68,7 +68,9 @@ function dialog(title, html, label="Got it", confirm=null) {
 }
 $("close").onclick=$("decline").onclick=()=>$("modal").close();
 $("help").onclick=()=>dialog("How to play",
-  "<p><strong>Watch AI vs AI.</strong> Azure and Crimson both use the best loaded policy. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
+  "<p><strong>Watch AI vs AI.</strong> Azure and Crimson both use the loaded champion. Each AI runs 16 search simulations per turn. Pause, advance one move with Step, change the speed or switch to the territory map. A fresh game follows after eight seconds. Open Dashboard to change settings.</p>"+
+  "<p><strong>Head-to-head selection.</strong> A challenger takes the title only if it wins more games than it loses against the champion. Shared victories and Plague wins count for neither side. The champion keeps the title if the series is tied.</p>"+
+  "<p><strong>Refresh policy.</strong> The champion card shows the training step and the number of games completed by that step. New matches load the latest champion automatically. Tap Refresh policy during a match to update the next AI move without resetting the board.</p>"+
   "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Tap again to adjust. Cancel clears the preview for free. Confirming spends the shape and makes the move final.</p>"+
   "<p><strong>Deal size.</strong> Each player gets one shape per round. There is one round for every six board squares, or eight with the Plague. The deal splits leftover squares evenly by enlarging some shapes. If the board has an odd number of squares, one stays unallocated. Skips, tactics and tight spaces can leave more squares open.</p>"+
   "<p><strong>Attack.</strong> In Tactics, preview your shape beside a red or black piece of equal or smaller size. Tap the target, then confirm. An unshielded target disappears and your shape stays. Skip your next turn against red. Attacking black costs no future turns.</p>"+
@@ -85,8 +87,7 @@ $("help").onclick=()=>dialog("How to play",
   "<p><strong>Conversion.</strong> The target turns black and gets an orange outline. The rest of the piece stays in place. Disconnected groups become separate pieces.</p>"+
   "<p><strong>Shields.</strong> If the target has a shield, the Plague breaks it and adds no tile that turn. A pale blue outline marks the target. If still blocked, the Plague tries that tile again next turn. Opening an edge lets it spread normally.</p>"+
   "<p><strong>Beat the Plague.</strong> Black tiles always score and can win territory. The Plague wins if it matches or beats the highest individual score. Otherwise the highest scoring player wins. Tied players above the Plague share first place.</p>"+
-  "<p><strong>Intelligence.</strong> In a duel, Scout reveals exact scores for one turn. The AI always sees all three scores.</p>"+
-  "<p><strong>Best policy.</strong> Refresh loads the saved benchmark leader for the next AI move. Each AI searches 16 possible continuations per turn. The percentage is its credit against a random builder. Shared wins count half.</p>");
+  "<p><strong>Intelligence.</strong> In a duel, Scout reveals exact scores for one turn. The AI always sees all three scores.</p>");
 async function post(op, params={}) {
   const response = await fetch("/api", {method:"POST", cache:"no-store",
     headers:{"Content-Type":"application/json","Authorization":"Bearer "+key},
@@ -100,10 +101,9 @@ async function post(op, params={}) {
 function stats(data) {
   policy=data.policy;
   const stats=data.training;
-  byId("model","Step "+fmt(policy.step));
-  byId("version","Crimson · "+fmt(policy.step));
+  byId("version","Crimson · Step "+fmt(policy.step));
   byId("trained",fmt(policy.games));
-  byId("credit",policy.credit==null?"—":(100*policy.credit).toFixed(1)+"%");
+  byId("championStep",fmt(policy.step));
   const live=stats.status==="running" && Date.now()-Date.parse(stats.utc)<95000;
   byId("status",live?"Training live":stats.status==="complete"?"Training complete":"Offline");
   $("status").classList.toggle("live",live);
@@ -113,8 +113,11 @@ function stats(data) {
   byId("ratio",Math.round(ratio*100)+"%");
   $("bar").style.width=(ratio*100)+"%";
   const fresh=(stats.best_step||0)>policy.step;
-  byId("fresh",fresh?"A new best is ready. Refresh to load it.":"Playing the highest-rated saved policy.");
+  const notice=fresh?"New champion at step "+fmt(stats.best_step)+". Tap Refresh policy to load it.":"New games load the latest champion automatically.";
+  if($("fresh").textContent!==notice)byId("fresh",notice);
   $("fresh").classList.toggle("new",fresh);
+  $("refresh").classList.toggle("new",fresh);
+  $("refreshInGame").classList.toggle("new",fresh);
 }
 async function request(op, params={}, enter=false) {
   if(busy)return;
@@ -141,7 +144,7 @@ async function request(op, params={}, enter=false) {
       return;
     }
     if(op==="refresh"){
-      toast(old===policy.step?"Already using the best policy.":"Updated to step "+fmt(policy.step)+".");
+      toast(old===policy.step?"Latest champion already loaded.":"Loaded champion at step "+fmt(policy.step)+".");
       if(inGame && game) {if(changed)resetSelection();render()}
       else showLobby();
     }else if(game && (enter || inGame || op==="move" || op==="endScout")){
@@ -464,7 +467,7 @@ function showWatch(g){
   $("pace").title="Playback speed "+pace+"×";
   byId("view",map?"Show pieces":"Show territory");
   byId("comparison",g.plague?comparison(g):g.width+" × "+g.height+" · Classic");
-  byId("version","Both AIs · "+fmt(policy.step));
+  byId("version","Both AIs · Step "+fmt(policy.step));
   const mode=g.plague?(g.black?"Plague on":"Plague cleared"):"Classic";
   const detail=map && g.plague?"Plague · "+g.black+" tiles + "+fmt(g.plagueScore-g.black)+" territory.":
     g.finalRound && !done?"Final round · build only. Scheduled skips still apply.":

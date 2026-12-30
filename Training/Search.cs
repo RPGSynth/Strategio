@@ -125,20 +125,16 @@ sealed class Node
         }
     }
 
-    public int PlayIndex(Random rng, int evalSeat)
+    public int MostVisited()
     {
-        if (evalSeat >= 0)
-        {
-            // Fixed benchmark: raw learned policy vs a random legal builder.
-            if (State.Seat != evalSeat)
-            {
-                int n = 0, selected = 0;
-                for (int i = 0; i < Count; i++)
-                    if (Choices[i].Kind == 0 && rng.Next(++n) == 0) selected = i;
-                return selected;
-            }
-            return Array.IndexOf(prior, prior.Max());
-        }
+        int best = 0;
+        for (int i = 1; i < Count; i++)
+            if (VisitsAt(i) > VisitsAt(best)) best = i;
+        return best;
+    }
+
+    public int PlayIndex(Random rng)
+    {
         // Sample visit counts, cooling in the second half of a match.
         float power = State.Turn * 2 < State.TotalTurns ? 1f : 2.5f;
         Span<float> weights = stackalloc float[Count];
@@ -170,7 +166,8 @@ sealed class Actor
     public const int InfoSize = 14;
     readonly Random rng;
     readonly Random deals;
-    readonly int min, max, k, evalSeat;
+    readonly int min, max, k;
+    readonly bool evaluation;
     readonly double plagueRate;
     readonly int[] deal = new int[21];
     // At most one new nonterminal node per evaluation. Keep just its value
@@ -180,14 +177,16 @@ sealed class Actor
     bool searched;
     Node root, leaf;
     int evaluations, maxDepth;
+    float[] finalRow;
+    public int DecisionSeat => finalRow == null ? game.Seat : -1;
 
-    public Actor(int seed, int min, int max, int k, double plagueRate, int evalSeat)
+    public Actor(int seed, int min, int max, int k, double plagueRate, bool evaluation = false)
     {
         this.min = min;
         this.max = max;
         this.k = k;
         this.plagueRate = plagueRate;
-        this.evalSeat = evalSeat;
+        this.evaluation = evaluation;
         rng = new Random(seed ^ 0x135799);
         deals = new Random(seed);
     }
@@ -213,6 +212,7 @@ sealed class Actor
 
     public unsafe void Observe(byte* row, bool first)
     {
+        if (finalRow != null) return;
         if (first)
         {
             if (game == null || game.Finished) Start();
@@ -237,12 +237,20 @@ sealed class Actor
 
     public unsafe void Accept(float* prediction, bool first)
     {
-        leaf.Evaluate(prediction, rng, evalSeat < 0);
+        if (finalRow != null) return;
+        leaf.Evaluate(prediction, rng, training: true);
         if (!first) leaf.Backup();
     }
 
     public unsafe void Commit(float* output, int sims, bool direct = false)
     {
+        // Python reuses this row for predictions. Republish the first final
+        // result until every other match in the paired batch has finished.
+        if (finalRow != null)
+        {
+            finalRow.AsSpan().CopyTo(new Span<float>(output, k + InfoSize));
+            return;
+        }
         // A fast move uses only the model's legal root weights. Read them
         // before clearing the visit targets in this same shared-memory row.
         int selected = 0;
@@ -259,7 +267,7 @@ sealed class Actor
             if (!(output[selected] > 0) || !float.IsFinite(output[selected]))
                 throw new InvalidOperationException("Invalid direct policy");
         }
-        else selected = root.PlayIndex(rng, evalSeat);
+        else selected = evaluation ? root.MostVisited() : root.PlayIndex(rng);
         for (int i = 0; i < k; i++)
             output[i] = i < root.Count && sims > 0 ? root.VisitsAt(i) / (float)sims : 0;
         float* info = output + k;
@@ -284,6 +292,7 @@ sealed class Actor
             (game.CanPierce ? 2 : game.CanUseTactics ? 1 : 0) ? 1 : 0;
         info[1] = !game.Finished ? 0 : game.PlagueWins ? 4 :
             game.Map.Scores[0] > game.Map.Scores[1] ? 1 : game.Map.Scores[1] > game.Map.Scores[0] ? 2 : 3;
+        if (evaluation && game.Finished) finalRow = new ReadOnlySpan<float>(output, k + InfoSize).ToArray();
         root = leaf = null;
     }
 }

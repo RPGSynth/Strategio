@@ -25,8 +25,12 @@ def _turn(workers, inference, fast):
     roots = np.empty((1 if fast else batch, first.size), np.uint8)
     for step in range(1 if fast else first.sims + 1):
         for i, worker in enumerate(workers):
-            worker.expect(b'S' if step else b'R')
+            worker.expect(b'S' if step else b'D' if worker.evaluation else b'R')
             if not step:
+                # Skips and repeated turns make the actual seat essential.
+                # A root's evaluator stays fixed throughout its entire tree.
+                if worker.evaluation:
+                    inference.set_roots(worker.out[:, k].copy())
                 if not fast:
                     roots[i*n:(i+1)*n] = worker.obs
                 elif not i:
@@ -51,7 +55,8 @@ class Arena:
     def __init__(self, args, seed, evaluation=False):
         self.batch = args.actors
         self.k = args.candidates
-        self.sims = 0 if evaluation else args.sims
+        self.evaluation = evaluation
+        self.sims = args.sims
         self.size = row_bytes(args)
         length = self.batch * (self.size + (self.k + INFO_SIZE) * 4)
         self.temp = tempfile.TemporaryDirectory(prefix="strategio-")
@@ -63,7 +68,7 @@ class Arena:
         self.out = np.ndarray((self.batch, self.k + INFO_SIZE), np.float32, buffer=self.memory,
                               offset=self.batch * self.size)
         command = ["dotnet", str(WORKER), str(path), self.batch, args.min_side, args.max_side,
-                   self.k, self.sims, seed, args.threads, args.plague_rate, "eval" if evaluation else "play"]
+                   self.k, self.sims, seed, args.threads, args.plague_rate, "duel" if evaluation else "play"]
         self.child = subprocess.Popen(list(map(str, command)), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       bufsize=0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 

@@ -93,13 +93,13 @@ static class WorkerTests
     static unsafe void CheckDirectPolicy()
     {
         const int side = 8, k = 24;
-        var actor = new Actor(678, side, side, k, 1, -1);
+        var actor = new Actor(678, side, side, k, 1);
         byte* row = stackalloc byte[Encoder.Bytes(side, k)];
         short* moves = (short*)(row + Encoder.Globals * 4);
         float* output = stackalloc float[k + Actor.InfoSize];
         for (int turn = 0; turn < 48; turn++)
         {
-            if (turn == 24) actor = new Actor(679, side, side, k, 0, -1);
+            if (turn == 24) actor = new Actor(679, side, side, k, 0);
             actor.Observe(row, true);
             int last = 0;
             while (last + 1 < k && moves[(last + 1) * Encoder.ActionShorts + 5] != 0) last++;
@@ -111,6 +111,93 @@ static class WorkerTests
             actor.Commit(output, 0, direct: true);
             Check(output[k + 10] == kind && output[k + 11] == 1 && output[k + 12] == 0, "direct policy metadata");
             for (int i = 0; i < k; i++) Check(output[i] == 0, "direct policy has no visit target");
+        }
+    }
+
+    static unsafe void CheckPairedEvaluation()
+    {
+        const int side = 8, k = 16, sims = 4;
+        int bytes = Encoder.Bytes(side, k);
+        byte* a = stackalloc byte[bytes];
+        byte* b = stackalloc byte[bytes];
+        float* u = stackalloc float[k + Actor.InfoSize];
+        float* v = stackalloc float[k + Actor.InfoSize];
+        foreach (var (batch, rate) in new[] { (256, .5), (14, .2), (8, 0d), (8, 1d) })
+        {
+            var workers = Program.CreateActors(batch, 4, side, k, 349, rate, true);
+            int enabled = 0;
+            for (int i = 0; i < batch; i += 2)
+            {
+                workers[i].Observe(a, true);
+                workers[i + 1].Observe(b, true);
+                Check(new ReadOnlySpan<byte>(a, bytes).SequenceEqual(new ReadOnlySpan<byte>(b, bytes)) &&
+                    workers[i].DecisionSeat == workers[i + 1].DecisionSeat, "paired deal and first decision");
+                if (((float*)a)[0] == 1) enabled++;
+            }
+            Check(enabled == Math.Round(rate * batch / 2), "stratified Plague evaluation pairs");
+        }
+
+        // Identical model replies on both sides must give identical trees,
+        // including root randomness, skipped seats and simulated outbreaks.
+        var actors = Program.CreateActors(4, side, side, k, 301, .5, true);
+        var kinds = new int[k];
+        for (int i = 0; i < actors.Length; i += 2)
+        {
+            var left = actors[i];
+            var right = actors[i + 1];
+            float[] final = null;
+            int seats = 0, frozen = 0;
+            for (int turn = 0; turn < 24; turn++)
+            {
+                for (int step = 0; step <= sims; step++)
+                {
+                    left.Observe(a, step == 0);
+                    right.Observe(b, step == 0);
+                    Check(left.DecisionSeat == right.DecisionSeat &&
+                        new ReadOnlySpan<byte>(a, bytes).SequenceEqual(new ReadOnlySpan<byte>(b, bytes)), "paired search");
+                    if (step == 0)
+                    {
+                        if (final != null) Check(left.DecisionSeat == -1, "finished pair has no decision seat");
+                        else
+                        {
+                            Check(left.DecisionSeat is 0 or 1, "duel root seat");
+                            seats |= 1 << left.DecisionSeat;
+                        }
+                        for (int j = 0; j < k; j++)
+                        {
+                            short* move = (short*)(a + 4 * Encoder.Globals) + j * Encoder.ActionShorts;
+                            kinds[j] = move[23] != 0 ? 4 : move[9] != 0 ? 3 : move[8] != 0 ? 2 : move[7] != 0 ? 1 : 0;
+                        }
+                    }
+                    for (int j = 0; j < k; j++) u[j] = v[j] = 1f / k;
+                    u[k] = v[k] = .25f;
+                    u[k + 1] = v[k + 1] = -.25f;
+                    left.Accept(u, step == 0);
+                    right.Accept(v, step == 0);
+                }
+                int seat = left.DecisionSeat;
+                left.Commit(u, sims);
+                right.Commit(v, sims);
+                var result = new ReadOnlySpan<float>(u, k + Actor.InfoSize);
+                Check(result.SequenceEqual(new ReadOnlySpan<float>(v, result.Length)), "paired commit");
+                if (final != null)
+                {
+                    Check(result.SequenceEqual(final), "first terminal result stays frozen");
+                    frozen++;
+                    continue;
+                }
+                int best = 0;
+                float mass = 0;
+                for (int j = 0; j < k; j++)
+                {
+                    mass += u[j];
+                    if (u[j] > u[best]) best = j;
+                }
+                Check(mass == 1 && u[k] == seat && u[k + 10] == kinds[best] && u[k + 12] >= 1,
+                    "duel uses the most visited root action for the deciding seat");
+                if (u[k + 1] != 0) final = result.ToArray();
+            }
+            Check(seats == 3 && frozen > 1, "both duel seats act and stop after exactly one game");
         }
     }
 
@@ -138,6 +225,7 @@ static class WorkerTests
         CheckConversion();
         CheckAutomaticDeals();
         CheckDirectPolicy();
+        CheckPairedEvaluation();
         // With cooled visits 3:2, a rounded-up float draw left a residual
         // of 4.77e-7 after both weights were subtracted, aborting training.
         float[] tail = { 0, MathF.Pow(3, 2.5f), MathF.Pow(2, 2.5f), 0 };
@@ -308,7 +396,7 @@ static class WorkerTests
 
         // Drive the same observation / reply cycle as the mapped worker using
         // uniform policy weights and neutral value estimates in place of CUDA.
-        var actor = new Actor(105, 4, side, k, .5, -1);
+        var actor = new Actor(105, 4, side, k, .5);
         float* reply = stackalloc float[k + Actor.InfoSize];
         for (int turn = 0; turn < 96; turn++)
         {

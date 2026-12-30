@@ -37,8 +37,8 @@ class _Run:
         self.path = Path(path)
         self.lock = Lock()
         self.rows = deque(maxlen=200)
+        self.challenges = deque(maxlen=200)
         self.cursor = 0
-        self.evaluation = None
         self.modified = None
         self.rules = None
 
@@ -47,7 +47,7 @@ class _Run:
             stat = os.fstat(f.fileno())
             if stat.st_size < self.cursor:
                 self.rows.clear()
-                self.evaluation = None
+                self.challenges.clear()
                 self.cursor = 0
             # Bound work when attaching to a long-running experiment.
             f.seek(max(self.cursor, stat.st_size - 1024 * 1024))
@@ -68,11 +68,18 @@ class _Run:
                     rules = row.get("game_rules", row.get("eval_rules"))
                     if rules != self.rules:
                         self.rows.clear()
-                        self.evaluation = None
+                        self.challenges.clear()
                         self.rules = rules
                     self.rows.append(row)
-                    if row.get("eval_win") is not None:
-                        self.evaluation = row["eval_win"]
+                    # The trainer repeats the last result on each progress row.
+                    # Keep one point per paired challenge. Earlier benchmarks
+                    # used a different opponent and cannot be compared.
+                    if (row.get("eval_kind") == "head_to_head" and row.get("eval_games")
+                            and row.get("eval_step") is not None and row.get("eval_opponent") is not None):
+                        step = row["eval_step"]
+                        if not self.challenges or step != self.challenges[-1]["step"]:
+                            result = {k: v for k, v in row.items() if k.startswith("eval_")}
+                            self.challenges.append(dict(result, step=step, best_step=row.get("best_step")))
             self.modified = stat.st_mtime
 
     def snapshot(self):
@@ -91,8 +98,9 @@ class _Run:
                 first, last = self.rows[0], self.rows[-1]
                 for key in ("seat0_wins", "seat1_wins", "plague_wins", "ties", "classic_games", "plague_games"):
                     recent[key] = last.get(key, 0) - first.get(key, 0)
-            return json.dumps(dict(rows=list(self.rows), sample=sample, age=age,
-                                   evaluation=self.evaluation, recent=recent), separators=(",", ":")).encode()
+            evaluation = self.challenges[-1].get("eval_win") if self.challenges else None
+            return json.dumps(dict(rows=list(self.rows), sample=sample, age=age, challenges=list(self.challenges),
+                                   evaluation=evaluation, recent=recent), separators=(",", ":")).encode()
 
 
 def start(run: Path, port: int = 8756):
@@ -156,7 +164,8 @@ h1{font-size:clamp(34px,4vw,48px);letter-spacing:-2px}
 .layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:22px}
 section{background:linear-gradient(145deg,#172e47,#0f1f34);border:1px solid var(--line);border-radius:18px;
  padding:22px;box-shadow:0 12px 30px #03081635;min-width:0}
-.match{display:flex;flex-direction:column;border-color:#967749}
+.left,.match{display:flex;flex-direction:column}
+.left{gap:16px;min-width:0}.match{flex:1;border-color:#967749}
 .match .tag{letter-spacing:1px;white-space:nowrap;font-size:12px}
 .board{position:relative;min-height:320px;flex:1;margin:18px 0;background:#081628;border-radius:10px}
 canvas{position:absolute;width:100%;height:100%;inset:0}
@@ -184,6 +193,13 @@ svg{width:100%;display:block}
 .keys{display:grid;grid-template-columns:repeat(4,1fr);margin:0;gap:4px}
 .keys dd{font-size:21px}
 .small{font-size:13px;color:var(--muted)}
+.arena .row{flex-wrap:wrap}
+.arena .keys{margin:14px 0}
+#champion{color:var(--gold);font-weight:600}
+#decision{color:var(--gold);font-weight:600}
+#decision[data-promoted="true"]{color:var(--mint)}
+#pair{margin-top:9px}
+#eval{font-size:14px}
 footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 @media(max-width:940px){.layout{grid-template-columns:1fr}main{max-width:640px}.board{height:min(75vw,480px);flex:none}
  .title .tag{font-size:11px;letter-spacing:1px}.stats div{padding:0 5px}}
@@ -196,6 +212,7 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 <header><div class="title"><h1>Strategio</h1><span class="tag">Self-play</span></div>
 <div class="status"><span id="state">Waiting for trainer</span><span id="elapsed"></span></div></header>
 <div class="layout">
+<div class="left">
 <section class="match">
 <div class="row"><h2>Sampled board</h2><span class="tag" id="size"></span></div>
 <div class="board"><canvas id="board" role="img" aria-label="Sampled match"></canvas>
@@ -206,6 +223,19 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 <div style="--tile:var(--black)"><dt><i class="gem"></i>Plague</dt><dd id="p">—</dd></div>
 </dl><div class="row sub"><span id="turn">Turn —</span><span id="seat">1 vs 1</span></div>
 </section>
+<section class="arena">
+<div class="row"><h2>Head-to-head</h2><span id="champion"></span></div>
+<div id="pair" class="small">Waiting for the first challenge</div>
+<div id="result" hidden>
+<dl class="keys">
+<div><dt>Challenger</dt><dd id="eval_wins">—</dd></div>
+<div><dt>Champion</dt><dd id="eval_losses">—</dd></div>
+<div><dt>Shared</dt><dd id="eval_ties">—</dd></div>
+<div title="Both AIs lost to the Plague"><dt>Plague</dt><dd id="eval_plague_losses">—</dd></div>
+</dl>
+<div class="row"><span id="eval"></span><span id="decision"></span></div>
+</div>
+</section></div>
 <div class="right">
 <section><dl class="stats">
 <div><dt>Games</dt><dd id="games">—</dd><small id="games_s">Games/s</small><small id="games_avg"></small></div>
@@ -216,7 +246,8 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 <section class="trend">
 <div class="row"><h2>Training</h2>
 <select id="metric" aria-label="Metric history">
-<option value="eval_win">Policy vs random</option><option value="moves_s" selected>Moves / second</option><option value="games_s">Games / second</option>
+<option value="eval_win">Challenger win rate</option><option value="best_step">Champion step</option>
+<option value="moves_s" selected>Moves / second</option><option value="games_s">Games / second</option>
 <option value="searched_moves_s">Searched moves / second</option><option value="updates_s">Updates / second</option>
 <option value="nodes_s">Nodes / second</option><option value="policy_loss">Policy loss</option>
 <option value="value_loss">Value loss</option><option value="entropy">Policy entropy</option></select></div>
@@ -224,7 +255,7 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 <span id="noChart" class="empty">Waiting for metrics</span></div>
 <div class="row"><span id="loss">Recent updates</span><span id="readout"></span></div>
 </section>
-<section><div class="row"><h2>Recent outcomes</h2><span class="small" id="eval"></span></div>
+<section><div class="row"><h2>Recent outcomes</h2><span class="small">Self-play</span></div>
 <div class="strip" aria-hidden="true"><i style="--tile:var(--blue)"></i><i style="--tile:var(--red)"></i>
 <i style="--tile:var(--black)"></i><i style="--tile:var(--gold)"></i></div>
 <dl class="keys">
@@ -244,7 +275,20 @@ const set = (id,text) => { $(id).textContent = text; };
 const fmt = (n, digits=1) => Number.isFinite(n) ? n.toLocaleString("en-US",{maximumFractionDigits:digits}) : "—";
 const count = n => n >= 1e7 ? (n/1e6).toFixed(2)+"M" : fmt(n,0);
 const duration = n => [Math.floor(n/3600), Math.floor(n/60)%60, Math.floor(n)%60].map(x=>String(x).padStart(2,"0")).join(":");
-let rows=[], rates=[], sample=null;
+let rows=[], rates=[], challenges=[], sample=null;
+
+function showChallenge(last) {
+  const c=challenges.at(-1);
+  const champion=last?.eval_kind==="head_to_head" ? last.best_step : c?.best_step;
+  set("champion",Number.isFinite(champion)?"Current champion · Step "+fmt(champion):"");
+  $("result").hidden=!c;
+  if(!c){set("pair","Waiting for the first challenge");return}
+  set("pair","Challenger "+fmt(c.eval_step)+" vs champion "+fmt(c.eval_opponent)+" · "+fmt(c.eval_games)+" games with seats swapped");
+  for(const key of ["eval_wins","eval_losses","eval_ties","eval_plague_losses"])set(key,fmt(c[key]));
+  set("eval",Number.isFinite(c.eval_win) ? "Challenger won "+fmt(100*c.eval_win)+"% of decisive games" : "No decisive games");
+  set("decision",c.eval_promoted?"Challenger promoted":"Champion held");
+  $("decision").dataset.promoted=String(!!c.eval_promoted);
+}
 
 // Keep loss and evaluation history across resumes. Rate charts and averages
 // start at this launch's first record, which has zero moves per second.
@@ -326,19 +370,22 @@ function showSample(s) {
   drawBoard();
 }
 function plot() {
-  const key=$("metric").value, source=key.endsWith("_s")?rates.filter(r=>r.moves_s!==0):rows;
+  const key=$("metric").value, percent=key==="eval_win", arena=percent || key==="best_step";
+  const source=arena?challenges:key.endsWith("_s")?rates.filter(r=>r.moves_s!==0):rows;
   const data=source.filter(r=>Number.isFinite(r[key])&&Number.isFinite(r.step));
+  set("noChart",arena?(percent && challenges.length?"No decisive games":"Waiting for the first challenge"):"Waiting for metrics");
   $("noChart").hidden=data.length>0;
   if(!data.length){$("chart").replaceChildren();set("readout","");return}
   const values=data.map(r=>r[key]), a=data[0].step, b=data.at(-1).step;
   const min=Math.min(...values),max=Math.max(...values),pad=(max-min)*.09 || Math.abs(max)*.1 || 1;
-  const lo=Math.max(0,min-pad), hi=max+pad;
+  const lo=percent?0:Math.max(0,min-pad), hi=percent?1:max+pad;
   const points=data.map(r=>[64+(r.step-a)/Math.max(1,b-a)*426,12+114*(hi-r[key])/(hi-lo)]);
   const [x,y]=points.at(-1);
-  const labels=[0,1,2,3].map(i=>{
-    const y=12+i*38;
+  const ticks=percent?4:3;
+  const labels=Array.from({length:ticks+1},(_,i)=>{
+    const y=12+i*114/ticks, value=hi-(hi-lo)*i/ticks;
     return '<path d="M64 '+y+'H490" stroke="#30455b"/><text x="54" text-anchor="end" y="'+(y+4)+'">'+
-      fmt(hi-(hi-lo)*i/3,hi>=100?0:3)+'</text>';
+      (percent?fmt(100*value)+"%":fmt(value,hi>=100?0:3))+'</text>';
   }).join("");
   // All dynamic SVG values are derived from finite numbers.
   $("chart").innerHTML='<defs><linearGradient id="wash" x1="0" x2="0" y1="0" y2="1">'+
@@ -348,13 +395,15 @@ function plot() {
     '<path d="M64 126L'+points.join(" ")+'L'+x+' 126Z" fill="url(#wash)"/>'+
     '<polyline fill="none" stroke="#f5c777" stroke-width="2" points="'+points.join(" ")+'"/>'+
     '<circle cx="'+x+'" cy="'+y+'" r="3.5" fill="#ffe6ad"/>';
-  set("readout",key==="eval_win"?fmt(values.at(-1)*100)+"%":fmt(values.at(-1),key.endsWith("_s")?1:4));
+  set("readout",percent?(Number.isFinite(challenges.at(-1).eval_win)?fmt(values.at(-1)*100)+"%":"No decisive games"):
+    fmt(values.at(-1),key.endsWith("_s")?1:4));
 }
 function display(state) {
   rows=state.rows;
   rates=currentRates(rows);
+  challenges=state.challenges??[];
   const r=rows.at(-1);
-  showSample(state.sample); plot();
+  showChallenge(r); showSample(state.sample); plot();
   const status=!r?"waiting":r.status==="running" && state.age>90?"stale":r.status;
   set("state",({running:"Training",complete:"Complete",stopped:"Stopped",stale:"Awaiting update",waiting:"Waiting for trainer"})[status] || status);
   $("state").dataset.state=status;
@@ -364,7 +413,6 @@ function display(state) {
   for(const key of ["games","moves"])set(key,count(r[key]));
   set("step",count(r.updates));
   set("loss","Policy loss "+fmt(r.policy_loss,3)+"  ·  Value loss "+fmt(r.value_loss,3));
-  set("eval",Number.isFinite(state.evaluation)?fmt(state.evaluation*100)+"% vs random builder":"");
   const recent=state.recent;
   ["seat0_wins","seat1_wins","plague_wins","ties"].forEach((key,i)=>{
     set(key,count(recent[key]));document.querySelectorAll(".strip i")[i].style.flex=String(recent[key]||0);
