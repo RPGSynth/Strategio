@@ -1,5 +1,7 @@
 # Plague draws in Strategio 4.3
 
+> These historical win rates used the sum of all player scores. Since 4.5, the Plague competes with the leading player and black tactics cost no future turns. See the [current rules](../README.md#the-plague).
+
 In 4.2, a six-round tray offered sizes 1, 2, 3 and 3 to the Plague. A seven-round tray offered 1, 1, 2 and 3. That extra round cut the chance of a three-square draw in half before any board-size adjustments. In 4.3 the Plague picks among available sizes evenly before applying the existing smaller-shape preferences, then draws a matching piece from the starting trays. Four-round Plague deals now use 1, 3, 3 and 5, still totalling 12 tiles.
 
 ## Plague win rates

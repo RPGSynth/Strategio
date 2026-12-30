@@ -153,7 +153,9 @@ sealed class Duel
             return Error("Choose a legal placement.");
         int[] cells = move.Kind is 0 or 1 or 4 ? move.Cells(game).Select(Index).ToArray() : Array.Empty<int>();
         bool reseeded = clearedPlague && next.LastBlack.Count > 0;
-        lastMove = new { seat = game.Seat, kind = move.Kind, cells, target, absorbed, reseeded, skipped = next.LastSkipped };
+        lastMove = new { seat = game.Seat, kind = move.Kind, cells, target, absorbed, reseeded,
+                         converted = next.LastConversions.Count, brokenShields = next.LastShieldBreaks.Count,
+                         skipped = next.LastSkipped };
         game = next;
         candidates = leaf = null;
         return State();
@@ -166,12 +168,14 @@ sealed class Duel
         bool reveal = watch || game.Reveal;
         int[] territory = reveal ? new int[board.Length] : null;
         var shields = new HashSet<int>();
+        var pierceable = new List<int>();
         for (int i = 0; i < board.Length; i++)
         {
             int x = i % width, y = i / width;
             board[i] = game.Board[x, y];
             ids[i] = game.PieceId[x, y];
-            if (game.Fortified(ids[i])) shields.Add(ids[i]);
+            if (game.Fortified(ids[i]) && shields.Add(ids[i]) && game.CanPierceTarget(new Cell(x, y)))
+                pierceable.Add(ids[i]);
             // A scored square can belong to any combination of Azure (1),
             // Crimson (2) and the Plague (4). A trapped player tile scores zero.
             if (reveal)
@@ -193,16 +197,20 @@ sealed class Duel
             width, height, watch, plague = game.Setup.PlagueEnabled, seat = game.Seat, turn = game.Turn, total = game.TotalTurns,
             round = game.Round, rounds = game.Setup.Deal, finished = game.Finished, scouting = game.Scouting,
             finalRound = game.FinalRound, singleFallback = game.SingleFallback,
-            board, ids, shields,
+            board, ids, shields, pierceable,
             skipsNext = new[] { game.SkipsNext(Human), game.SkipsNext(Ai) },
-            skipCount = new[] { game.SkipCount(Human), game.SkipCount(Ai) }, canPierce = game.CanPierce,
+            skipCount = new[] { game.SkipCount(Human), game.SkipCount(Ai) },
             tiles = new[] { game.TileCount(Human), game.TileCount(Ai) },
             black = game.Map.Plagued, plagueScore = (double)game.Map.PlagueScore / Territory.Unit,
+            topScore = reveal ? (double?)game.Map.TopScore / Territory.Unit : null,
+            // Legacy fields for 4.4 phone pages that are still open until the next refresh.
             combined = reveal ? (double?)game.Map.Combined / Territory.Unit : null,
-            smallerNextDraw = game.SmallerNextDraw,
+            canPierce = pierceable.Count > 0,
+            smallerNextDraw = false,
             tray = game.Tray(Human).Select(s => s.Cells.Select(c => new[] { c.x, c.y })),
             selectedSlot, selectedTransform,
             lastGrowth = game.LastGrowth.ToString(), lastBlack = game.LastBlack.Select(Index),
+            lastConversions = game.LastConversions.Select(Index), lastShieldBreaks = game.LastShieldBreaks.Select(Index),
             scores = reveal ? game.Map.Scores.Select(score => (double)score / Territory.Unit) : null,
             territory, winner, lastMove
         };

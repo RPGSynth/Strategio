@@ -100,7 +100,7 @@ static partial class Tests
         TapCell(pivot); Frame(); Tap(1384, 825); Frame("Enter");
         CheckPreview(m, before, "Cancelling a Plague siege");
         TapCell(pivot); Tap(1384, 755);
-        Check(m.LastActionTurn == 1 && m.Filled == 5 && m.LastGrowth == Plague.Growth.Seed,
+        Check(m.LastActionTurn == 1 && m.Filled == 5 && m.LastGrowth == Plague.Growth.Seed && !m.SkipsNext(m.LastActor),
             "Only a confirmed siege triggers a fresh outbreak");
         before = m.Fork();
         Frame("U"); Frame("Undo"); Tap(930, 550);

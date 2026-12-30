@@ -7,9 +7,9 @@
   <meta name="referrer" content="no-referrer">
   <title>Strategio · AI matches</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=4.5">
   <script defer src="/board.js"></script>
-  <script defer src="/app.js"></script>
+  <script defer src="/app.js?v=4.5"></script>
 </head>
 <body>
 <main>
@@ -91,7 +91,7 @@
         </div>
         <div class="row apart views">
           <button class="link" id="view">Show territory</button>
-          <small id="combined"></small>
+          <small id="comparison"></small>
         </div>
       </div>
       <div id="controls">
@@ -102,8 +102,8 @@
           <button id="tactics" data-icon="sword">Tactics</button>
         </div>
         <div id="shieldChoice" role="group" aria-label="Choose how to attack the shield" hidden>
-          <button id="breakShield">Break · skip 1</button>
-          <button id="pierceShield">Pierce · skip 2</button>
+          <button id="breakShield">Break</button>
+          <button id="pierceShield">Pierce</button>
         </div>
         <div class="row go">
           <button id="cancel" hidden>Cancel</button>

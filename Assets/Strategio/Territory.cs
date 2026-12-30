@@ -18,13 +18,14 @@ namespace Strategio
         // Physical black squares count for growth and board capacity. The
         // Plague's victory score also includes any empty territory it wins.
         public readonly int Plagued;
-        public readonly long Combined, PlagueScore;
+        public readonly long Combined, TopScore, PlagueScore;
         // The Plague has bit 1 << players in shared regions and uses
         // Plague.Black in Owner for its tiles and outright territory.
         public readonly int[,] SharedBy;
         static string Format(long score) => (score / (decimal)Unit).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         public string Points(int seat) => Format(Scores[seat]);
         public string CombinedPoints => Format(Combined);
+        public string TopPoints => Format(TopScore);
         public string PlaguePoints => Format(PlagueScore);
         public readonly int[,] Owner;
         public readonly bool[,] Enclosed, Occupied;
@@ -215,7 +216,11 @@ namespace Strategio
                         }
                     }
                 }
-            foreach (long score in Scores) Combined += score;
+            foreach (long score in Scores)
+            {
+                Combined += score;
+                TopScore = Math.Max(TopScore, score);
+            }
         }
     }
 

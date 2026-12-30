@@ -204,7 +204,7 @@ public static class Actions
                     if (owner != seat && m.SizeOf(id) <= n)
                     {
                         Sample(samples, totals, quota, black ? 2 : 0, move with { Kind = 1, TargetX = q.x, TargetY = q.y }, rng);
-                        if (shield && m.CanPierce)
+                        if (shield && m.CanPierceTarget(q))
                             Sample(samples, totals, quota, black ? 5 : 4, move with { Kind = 4, TargetX = q.x, TargetY = q.y }, rng);
                     }
                     if (!shield && (owner == seat || black))

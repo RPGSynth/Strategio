@@ -357,7 +357,7 @@ static partial class Tests
                         else
                         {
                             Check(Build(m, rng.Next(m.Board.Length)), "Auto-selected legal shape");
-                            Check(m.Filled == empty + shape.Cells.Length, "Place count");
+                            Check(m.Filled == empty + shape.Cells.Length - m.LastConversions.Count, "Place count after conversions");
                             if (!m.Finished)
                             {
                                 var p = Enumerable.Range(0, m.Board.Length).Select(i => new Cell(i % m.Setup.Width, i / m.Setup.Width))
@@ -533,6 +533,7 @@ static partial class Tests
     static void Main(string[] args)
     {
         if (args.Contains("--deals")) { PlagueSimulation.CompareDeals(); return; }
+        if (args.Contains("--geometry")) { GeometryBalance.Run(args.Contains("--holdout"), args.Contains("--extended")); return; }
         if (args.Contains("--plague")) { PlagueSimulation.Run(args.Contains("--holdout"), args.Contains("--longest")); return; }
         if (args.Contains("--balance")) { Balance.Run(args.Contains("--compare"), args.Contains("--holdout")); return; }
         Score(); BlackTerritory(); AdjacentTerritory(); Combat(); ConsecutiveAttacks(); Exploits();

@@ -43,7 +43,9 @@ class PhoneEngineTests(unittest.TestCase):
             if state["finalRound"] and action[5]:
                 self.assertEqual(action[6], 1)  # Build only on every playable final slot.
             if action[23]:  # Pierce is a distinct attack on a shielded target.
-                self.assertTrue(action[7] and action[22] and state["canPierce"])
+                self.assertTrue(action[7] and action[22])
+                x, y = (action[24] - 1) % 20, (action[24] - 1) // 20
+                self.assertIn(state["ids"][y*state["width"] + x], state["pierceable"])
             if action[8]:  # Shields cannot stack.
                 self.assertFalse(action[22])
         self.assertIn("error", self.send("move", slot=0, kind=3))
@@ -64,36 +66,93 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertEqual(state["skipsNext"], [n > 0 for n in state["skipCount"]])
         if before["finalRound"]:
             self.assertEqual(move["kind"], 0)
-        queued = 2 if move["kind"] == 4 else int(move["kind"] in (1, 2))
+        queued = 0 if move["target"] == -2 else {1: 1, 2: 1, 4: 2}.get(move["kind"], 0)
         self.assertEqual(queued, state["skipCount"][move["seat"]] + move["skipped"].count(move["seat"]))
         if not state["finished"]:
             self.assertFalse(state["skipsNext"][state["seat"]])
+        converted = set(state["lastConversions"])
+        self.assertEqual(move["converted"], len(converted))
+        self.assertTrue(converted.issubset(state["lastBlack"]))
+        for i in converted:
+            self.assertTrue(i in move["cells"] or before["board"][i] >= 0)
         for i in move["cells"]:
-            self.assertEqual(state["board"][i], move["seat"])
-        if not before["black"]:
-            self.assertEqual(state["black"], 0)
-        # New growth can cover several scheduled turns after an automatic skip.
-        # A fresh seed can land anywhere only if no black tiles survived.
+            self.assertEqual(state["board"][i], -2 if i in converted else move["seat"])
+        self.assertEqual(state["tiles"], [state["board"].count(i) for i in (0, 1)])
+        self.check_growth(before, state, converted)
+
+    def check_growth(self, before, state, converted):
+        # Replay every opening after the action, including those on skipped
+        # turns. Conversion requires that every black edge was blocked then.
+        move = state["lastMove"]
         width = state["width"]
         end = min(state["turn"] + 1, state["total"])
         ids = state["ids"]
         self.assertCountEqual(state["lastBlack"], [i for i, v in enumerate(ids) if -v > before["turn"] + 1])
         existing = {i for i, id_ in enumerate(ids) if id_ < 0} - set(state["lastBlack"])
+        empty = {i for i, id_ in enumerate(ids) if id_ == 0} | (set(state["lastBlack"]) - converted)
         self.assertEqual(move["reseeded"], bool(state["lastBlack"]) and not existing)
-        for id_ in sorted({ids[i] for i in state["lastBlack"]}, reverse=True):
-            self.assertTrue(before["turn"] + 1 < -id_ <= end)
-            cells = [i for i, v in enumerate(ids) if v == id_]
-            self.assertLessEqual(len(cells), 3)
+        conversions = []
+        growth = "None"
+        slots = range(before["turn"] + 2, end + 1) if state["plague"] else ()
+        breaks = state["lastShieldBreaks"]
+        self.assertEqual(move["brokenShields"], len(breaks))
+        self.assertEqual(len(state["lastBlack"]) + len(breaks), len(slots))
+        removed = move["target"] == -2 and move["kind"] in (1, 4) and not move["absorbed"]
+        self.assertEqual(state["black"], before["black"] + len(state["lastBlack"]) - int(removed))
+        self.assertFalse(state["smallerNextDraw"])
+        pending = before["lastShieldBreaks"][-1] if before["lastGrowth"] == "BreakShield" else None
+        broken = 0
+
+        def touches_black(i):
+            return (i-width in existing or i+width in existing or
+                    (i%width and i-1 in existing) or (i%width < width-1 and i+1 in existing))
+
+        for slot in slots:
+            cells = {i for i, v in enumerate(ids) if v == -slot}
+            self.assertLessEqual(len(cells), 1)
             self.assertTrue(all(i in state["lastBlack"] and state["board"][i] == -2 for i in cells))
-            if existing:
-                self.assertTrue(any(i-width in existing or i+width in existing or
-                                    (i%width and i-1 in existing) or (i%width < width-1 and i+1 in existing)
-                                    for i in cells))
+            if not existing or any(map(touches_black, empty)):
+                self.assertTrue(cells)
+                self.assertTrue(cells.issubset(empty))
+                pending = None
+                if existing:
+                    self.assertTrue(touches_black(next(iter(cells))))
+                    growth = "Spread"
+                else:
+                    self.assertEqual(slot, before["turn"] + 2)
+                    self.assertEqual(move["target"], -2)
+                    self.assertNotIn(-slot, state["shields"])
+                    growth = "Seed"
             else:
-                self.assertEqual(-id_, before["turn"] + 2)
-                self.assertEqual(move["target"], -2)
-                self.assertNotIn(id_, state["shields"])
+                # The newest surviving piece has the most negative id.
+                newest = min(existing, key=ids.__getitem__)
+                wall = {i for i in range(len(ids)) if i not in existing and touches_black(i)}
+
+                def distance(i):
+                    return abs(i%width - newest%width) + abs(i//width - newest//width)
+
+                closest = min(map(distance, wall))
+                cell = next(iter(cells)) if cells else breaks[broken]
+                self.assertIn(cell, wall)
+                self.assertEqual(distance(cell), closest)
+                if pending in wall and distance(pending) == closest:
+                    self.assertEqual(cell, pending)
+                if cells:
+                    self.assertIn(cell, converted)
+                    conversions.append(cell)
+                    growth = "Convert"
+                    pending = None
+                else:
+                    self.assertTrue(before["ids"][cell] in before["shields"] or move["kind"] == 2)
+                    self.assertNotIn(ids[cell], state["shields"])
+                    growth = "BreakShield"
+                    pending = cell
+                    broken += 1
             existing.update(cells)
+            empty.difference_update(cells)
+        self.assertEqual(broken, len(breaks))
+        self.assertEqual(state["lastConversions"], conversions)
+        self.assertEqual(state["lastGrowth"], "None" if state["finished"] else growth)
         if state["finished"] and not move["skipped"]:
             self.assertEqual(state["lastBlack"], [])
             self.assertEqual(state["lastGrowth"], "None")
@@ -103,10 +162,11 @@ class PhoneEngineTests(unittest.TestCase):
         for bit, points in zip((1, 2, 4), [*state["scores"], state["plagueScore"]]):
             actual = sum(1 / mask.bit_count() for mask in state["territory"] if mask & bit)
             self.assertAlmostEqual(points, actual)
-        self.assertAlmostEqual(state["combined"], sum(state["scores"]))
+        self.assertEqual(state["topScore"], max(state["scores"]))
+        self.assertAlmostEqual(state["combined"], sum(state["scores"]))  # Legacy 4.4 watch pages.
         if state["finished"]:
             a, b = state["scores"]
-            winner = ("plague" if state["plague"] and state["combined"] <= state["plagueScore"] else
+            winner = ("plague" if state["plague"] and state["topScore"] <= state["plagueScore"] else
                       "shared" if a == b else "human" if a > b else "ai")
             self.assertEqual(state["winner"], winner)
 
@@ -155,7 +215,7 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertEqual(state["turn"], 0)
         self.assertEqual(state["seat"], 0)
         self.assertEqual(state["lastGrowth"], "Seed")
-        self.assertIn(state["black"], (1, 2, 3))
+        self.assertEqual(state["black"], 1)
         self.assertEqual(state["black"], len(state["lastBlack"]))
         self.assertEqual({state["ids"][i] for i in state["lastBlack"]}, {-1})
         self.assertFalse(state["shields"])
@@ -169,21 +229,83 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertTrue(set(state["lastBlack"]).isdisjoint(after["lastBlack"]))
         self.assertNotIn(-1, after["ids"])
 
+    def test_plague_converts_one_wall_tile_only_when_sealed(self):
+        state = self.start(48)
+        self.assertEqual(state["lastBlack"], [56])
+        # With an open edge, the next black tile must use it.
+        spread = self.send("move", slot=0, kind=3)
+        self.check_turn(state, spread)
+        self.assertEqual(spread["lastGrowth"], "Spread")
+        self.assertIn(spread["lastBlack"][0], (48, 57))
+        # Close both exits with an L piece. The Plague takes one adjacent tile.
+        state = self.start(48)
+        after = self.send("move", slot=0, transform=1, x=0, y=6, kind=0)
+        self.check_turn(state, after)
+        self.assertEqual(after["lastGrowth"], "Convert")
+        self.assertEqual(after["lastConversions"], after["lastBlack"])
+        self.assertIn(after["lastConversions"][0], (48, 57))
+        self.assertEqual(after["tiles"], [2, 0])
+        self.assertFalse(after["lastMove"]["reseeded"])
+        self.assertEqual(after["ids"][56], -1)
+        self.assertEqual(after["black"], 1 + len(after["lastBlack"]))
+
+    def test_conversion_splits_a_player_piece_into_two_fragments(self):
+        state = self.start(48)
+        self.assertEqual(state["lastBlack"], [56])
+        # Converting the interior tile separates the two arms of the pentomino.
+        after = self.send("move", slot=3, transform=3, x=0, y=6, kind=0)
+        self.check_turn(state, after)
+        self.assertEqual(after["lastMove"]["converted"], 1)
+        self.assertEqual(after["lastConversions"], [57])
+        self.assertEqual(after["tiles"], [4, 0])
+        fragments = {id_ for id_ in after["ids"] if id_ > 0}
+        self.assertCountEqual([after["ids"].count(id_) for id_ in fragments], [2, 2])
+
+    def test_plague_breaks_a_wall_shield_before_converting_the_same_square(self):
+        state = self.ai(self.start(69), build_only=True)
+        enclosed = self.send("move", slot=1, kind=0, transform=1, x=0, y=0)
+        self.check_turn(state, enclosed)
+        self.assertEqual(enclosed["lastBlack"], [1])
+        broken = self.send("move", slot=0, kind=2, x=0, y=3, targetX=0, targetY=2)
+        self.check_turn(enclosed, broken)
+        self.assertEqual(broken["lastGrowth"], "BreakShield")
+        self.assertEqual(broken["lastBlack"], [])
+        self.assertEqual(broken["lastShieldBreaks"], [9])
+        self.assertEqual(broken["board"], enclosed["board"])
+        self.assertFalse(broken["shields"])
+        converted = self.ai(broken, build_only=True)
+        self.check_turn(broken, converted)
+        self.assertEqual(converted["lastConversions"], [9])
+        # A conversion before the automatic skip and a spread after it both
+        # appear in the report, even though only Spread is the last event.
+        skipped = self.ai(converted, build_only=True)
+        self.check_turn(converted, skipped)
+        self.assertEqual(skipped["lastMove"]["skipped"], [0])
+        self.assertEqual(skipped["lastConversions"], [17])
+        self.assertEqual(skipped["lastGrowth"], "Spread")
+
     def test_break_or_pierce_a_permanent_shield(self):
-        for size, seed, kind in ((12, 0, 1), (12, 0, 4), (8, 2, 1)):
+        for size, seed, kind in ((12, 2, 1), (12, 2, 4), (8, 4, 1), (8, 4, 4)):
             with self.subTest(size=size, kind=kind):
                 initial = self.start(seed, width=size, height=size)
                 state = self.send("move", **self.black_target(initial, 2))
+                self.check_turn(initial, state)
                 self.assertEqual(state["tiles"][0], 0)
                 self.assertEqual(state["shields"], [-1])
+                # Spend a normal turn to reach the penultimate round on a small board.
+                if size == 8:
+                    while state["seat"] == 1:
+                        state = self.ai(state, build_only=True)
+                    smallest = min(range(len(state["tray"])), key=lambda i: len(state["tray"][i]))
+                    state = self.send("move", slot=smallest, kind=3)
                 while state["seat"] == 1:
                     state = self.ai(state, build_only=True)
                 self.assertEqual(state["shields"], [-1])
+                self.assertIn(-1, state["pierceable"])
                 action = self.black_target(state, kind, shielded=True)
                 self.assertIn("error", self.send("move", **dict(action, kind=2)))
                 if size == 8:  # Only one future turn left.
-                    self.assertFalse(state["canPierce"])
-                    self.assertIn("error", self.send("move", **dict(action, kind=4)))
+                    self.assertEqual(state["round"], state["rounds"] - 1)
                 self.assertEqual(state, self.send("state"))
                 after = self.send("move", **action)
                 self.check_turn(state, after)
@@ -191,17 +313,15 @@ class PhoneEngineTests(unittest.TestCase):
                 self.assertEqual(after["lastMove"]["absorbed"], kind == 1)
                 self.assertEqual(-1 in after["ids"], kind == 1)
                 self.assertNotIn(-1, after["shields"])
-                self.assertEqual(after["skipCount"][0], 2 if kind == 4 else 1)
+                self.assertEqual(after["skipCount"][0], 0)
                 if size == 8:
-                    # The break on round three still costs Azure its round-four turn.
-                    skipped = 0
-                    while not after["finished"]:
-                        self.assertEqual(after["seat"], 1)
+                    # Azure still gets its final build after either black shield action.
+                    while after["seat"] == 1 and not after["finished"]:
                         before = after
                         after = self.ai(before, build_only=True)
                         self.check_turn(before, after)
-                        skipped += after["lastMove"]["skipped"].count(0)
-                    self.assertEqual(skipped, 1)
+                    self.assertTrue(after["finalRound"] and not after["finished"])
+                    self.check_turn(after, self.build(after))
 
     def test_plague_tactics(self):
         for kind in (1, 2):
@@ -216,7 +336,8 @@ class PhoneEngineTests(unittest.TestCase):
             after = self.send("move", **command)
             self.check_turn(state, after)
             self.assertEqual(after["lastMove"]["target"], -2)
-            self.assertEqual(after["lastMove"]["skipped"], [0])
+            self.assertEqual(after["lastMove"]["skipped"], [])
+            self.assertEqual(after["seat"], 0)
             self.assertEqual(len(state["tray"]) - len(after["tray"]), 1)
             self.assertEqual(after["tiles"][0], len(state["tray"][command["slot"]]) if kind == 1 else 0)
             self.assertEqual(target in after["ids"], kind == 2)
@@ -230,7 +351,7 @@ class PhoneEngineTests(unittest.TestCase):
                         largest = max(range(len(after["tray"])), key=lambda i: len(after["tray"][i]))
                         after = self.send("move", slot=largest, kind=3)
                 self.assertEqual(after["seat"], 0)
-                self.assertFalse(after["canPierce"])
+                self.assertEqual(after["pierceable"], [])
                 # This contact would otherwise permit a legal attack or reinforcement.
                 contact = self.black_target(after, 1)
                 for closed in range(1, 6):
@@ -241,7 +362,8 @@ class PhoneEngineTests(unittest.TestCase):
                 self.check_turn(after, final)
                 self.assertFalse(final["skipsNext"][0])
             else:
-                # Skipping a scheduled slot doesn't end the shield.
+                # Taking the next scheduled turn doesn't end the shield.
+                after = self.build(after)
                 while after["seat"] == 1 and not after["finished"]:
                     self.assertIn(target, after["shields"])
                     after = self.ai(after, build_only=True)
@@ -256,6 +378,7 @@ class PhoneEngineTests(unittest.TestCase):
         if state["seat"] == 1:
             state = self.ai(state)
         self.assertIsNone(state["scores"])
+        self.assertIsNone(state["topScore"])
         self.assertIsNone(state["combined"])
         self.assertIsNone(state["territory"])
         self.assertIn("error", self.send("observe"))
@@ -279,6 +402,7 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertEqual(revealed["board"], hidden["board"])
         self.assertEqual(revealed["lastBlack"], hidden["lastBlack"])
         self.assertIsNone(hidden["scores"])
+        self.assertIsNone(hidden["topScore"])
         self.assertIsNone(hidden["territory"])
 
     def test_watch(self):

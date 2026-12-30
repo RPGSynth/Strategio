@@ -40,6 +40,7 @@ class _Run:
         self.cursor = 0
         self.evaluation = None
         self.modified = None
+        self.rules = None
 
     def _tail(self):
         with (self.path / "metrics.jsonl").open("rb") as f:
@@ -62,6 +63,13 @@ class _Run:
                 except (ValueError, UnicodeError):
                     continue
                 if isinstance(row, dict) and "step" in row:
+                    # Checkpoints retain lifetime counters. Keep the chart and
+                    # recent win rates within one set of rules across resumes.
+                    rules = row.get("game_rules", row.get("eval_rules"))
+                    if rules != self.rules:
+                        self.rows.clear()
+                        self.evaluation = None
+                        self.rules = rules
                     self.rows.append(row)
                     if row.get("eval_win") is not None:
                         self.evaluation = row["eval_win"]
@@ -78,8 +86,13 @@ class _Run:
             except (OSError, ValueError):
                 sample = None
             age = max(0, time.time() - self.modified) if self.modified else None
+            recent = {}
+            if self.rows:
+                first, last = self.rows[0], self.rows[-1]
+                for key in ("seat0_wins", "seat1_wins", "plague_wins", "ties", "classic_games", "plague_games"):
+                    recent[key] = last.get(key, 0) - first.get(key, 0)
             return json.dumps(dict(rows=list(self.rows), sample=sample, age=age,
-                                   evaluation=self.evaluation), separators=(",", ":")).encode()
+                                   evaluation=self.evaluation, recent=recent), separators=(",", ":")).encode()
 
 
 def start(run: Path, port: int = 8756):
@@ -208,7 +221,7 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 <span id="noChart" class="empty">Waiting for metrics</span></div>
 <div class="row"><span id="loss">Recent updates</span><span id="readout"></span></div>
 </section>
-<section><div class="row"><h2>Outcomes</h2><span class="small" id="eval"></span></div>
+<section><div class="row"><h2>Recent outcomes</h2><span class="small" id="eval"></span></div>
 <div class="strip" aria-hidden="true"><i style="--tile:var(--blue)"></i><i style="--tile:var(--red)"></i>
 <i style="--tile:var(--black)"></i><i style="--tile:var(--gold)"></i></div>
 <dl class="keys">
@@ -306,11 +319,12 @@ function display(state) {
   for(const [key,label] of [["games_s"," games/s"],["moves_s"," moves/s"],["nodes_s"," nodes/s"]])set(key,fmt(r[key])+label);
   set("loss","Policy loss "+fmt(r.policy_loss,3)+"  ·  Value loss "+fmt(r.value_loss,3));
   set("eval",Number.isFinite(state.evaluation)?fmt(state.evaluation*100)+"% vs random builder":"");
+  const recent=state.recent;
   ["seat0_wins","seat1_wins","plague_wins","ties"].forEach((key,i)=>{
-    set(key,count(r[key]));document.querySelectorAll(".strip i")[i].style.flex=String(r[key]||0);
+    set(key,count(recent[key]));document.querySelectorAll(".strip i")[i].style.flex=String(recent[key]||0);
   });
-  set("mix",fmt(r.classic_games)+" classic  ·  "+fmt(r.plague_games)+" with Plague"+
-    (r.plague_games?"  ·  "+fmt(r.plague_wins*100/r.plague_games)+"% Plague wins":""));
+  set("mix",fmt(recent.classic_games)+" classic  ·  "+fmt(recent.plague_games)+" with Plague"+
+    (recent.plague_games?"  ·  "+fmt(recent.plague_wins*100/recent.plague_games)+"% Plague wins":""));
   set("config",[r.device,fmt(r.actors)+" actors",fmt(r.sims)+" simulations per move"].join("   ·   "));
   set("updated",r.utc?"Updated "+new Date(r.utc).toLocaleTimeString():"");
 }

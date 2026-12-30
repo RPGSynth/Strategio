@@ -54,7 +54,11 @@ namespace Strategio
                         c.Text("Each player has one turn per round unless skipped.", 800, 372, 21, Muted, Sans, .5f);
                         c.Text("Rounds", 562, 457, 22, Ivory, Bold);
                         Stepper(3, 827, 425, 210, Options.Validated().Deal, Options.MinDeal, Options.MaxRounds);
-                        c.Text((Options.Rounds == 0 ? "Automatic" : "Custom") + "   /   " + Options.Validated().Deal + " per player", 800, 535, 19, Gold, Sans, .5f);
+                        var rules = Options.Validated();
+                        c.Text((Options.Rounds == 0 ? "Automatic" : "Custom") + "   /   " + rules.Deal + " per player", 800, 530, 19, Gold, Sans, .5f);
+                        if (rules.PlagueEnabled)
+                            c.Text(Plague.GrowthBudget(rules) + " Plague attempts over " + rules.Players * rules.Deal + " turns",
+                                800, 563, 18, Muted, Sans, .5f);
                         if (Button(561, 595, 220, 56, "Automatic")) Options.Rounds = 0;
                         if (Button(801, 595, 236, 56, "Done", true) || escape || input.Key == "Enter") Open(Dialog.None);
                         break;
@@ -68,7 +72,7 @@ namespace Strategio
                         Sheet(910, 800, outbreak ? "The Plague" : tactics ? "Tactics" : "How to play");
                         void Row(int index, string heading, string a, string b)
                         {
-                            float y = outbreak ? 206 + index * 111 : 196 + index * 94;
+                            float y = 196 + index * 94;
                             if (outbreak) c.Obsidian(new Point(421, y), new Point(14, 0), new Point(0, 14), index);
                             else Gem(new Point(421, y), 13, index % 4);
                             c.Text(heading, 459, y, 23, Gold, Bold);
@@ -77,16 +81,22 @@ namespace Strategio
                         }
                         if (outbreak)
                         {
-                            Row(0, "The Plague moves first", "Before each turn, even the first and any skips, the Plague tries to",
-                                "place a shape of up to three tiles. Its first landing is random.");
-                            Row(1, "Box it in", "The Plague spreads only along black edges. Clear the last black piece",
-                                "and it can return anywhere on the board before the next turn.");
-                            Row(2, "Black walls win territory", "Every black tile scores one point, even inside a rival pocket.",
+                            var rules = Game?.Setup ?? Options.Validated();
+                            string pace = rules.Players == 2 ? "Every turn, even skips" :
+                                Plague.GrowthBudget(rules) + " attempts in " + rules.Deal * rules.Players + " turns";
+                            Row(0, "The Plague moves first   /   " + pace,
+                                "It starts at random and grows one tile along a black edge at a time.",
+                                "Wipe it out and it returns next turn. Skips advance the schedule.");
+                            Row(1, "When all edges are blocked", "It turns one bordering wall tile black, choosing the one closest",
+                                "to the newest black tile by rows plus columns. Ties are random.");
+                            Row(2, "A shield buys time", "The Plague breaks a shield instead of taking the tile. It tries the",
+                                "same tile next time unless an edge opens. A cut can split a piece.");
+                            Row(3, "Black walls win territory", "Every black tile scores one point, even inside a rival pocket.",
                                 "Black wall tiles vote. Isolated islands inside a pocket do not.");
-                            Row(3, "Attack or reinforce", "Before the final round, you can attack a black piece or shield it.",
-                                "To shield it, sacrifice a shape along its edge and skip your next turn.");
-                            Row(4, "Survive together, win on points", "Your combined score must beat the Plague. It wins ties.",
-                                "If you survive, the highest score wins. Tied leaders share victory.");
+                            Row(4, "Attack or reinforce", "Until the final round, attack a black piece or sacrifice a shape to",
+                                "shield it. You keep your next turn, even if you pierce a shield.");
+                            Row(5, "Beat the Plague", "The Plague wins if it matches or beats the highest player score.",
+                                "Otherwise, the top player wins. Tied leaders share victory.");
                         }
                         else if (!tactics)
                         {
@@ -101,18 +111,18 @@ namespace Strategio
                             Row(4, "Count each tile once", "Exposed tiles score. Interior walls score if you lead or tie on either",
                                 "side. Buried tiles are judged by their original piece.");
                             Row(5, "Read the board", "Scroll to zoom, middle-drag to pan and press R to fit. N shows player",
-                                "numbers. Highest score wins if you survive any active Plague.");
+                                "numbers. The highest score wins. The Plague wins ties.");
                         }
                         else
                         {
-                            Row(0, "Siege   /   X or right-click", "Select a rival or black piece. Place an equal or larger shape beside it.",
-                                "Your shape stays. Remove the target and skip your next turn.");
+                            Row(0, "Siege   /   X or right-click", "Place an equal or larger shape beside a rival or black piece.",
+                                "Your shape stays. Remove an unshielded target. Skip once for a rival.");
                             Row(1, "Consecutive attacks", "Rivals can hit your other pieces before your next turn.",
                                 "Only a shield protects a piece, even while you skip turns.");
-                            Row(2, "Attacking a shield", "Breaking a shield costs one skip. The piece stays in place.",
-                                "Removing both shield and piece requires two future turns to skip.");
-                            Row(3, "Fortify   /   G", "Sacrifice a shape beside your own piece or a black piece and skip",
-                                "your next turn. Each piece can hold one shield until it is broken.");
+                            Row(2, "Attacking a shield", "Skip one turn to break a rival's shield or two to remove the piece",
+                                "as well. You never skip a turn for attacking a black piece.");
+                            Row(3, "Fortify   /   G", "Sacrifice a shape beside a piece to give it one shield until broken.",
+                                "Skip one turn to shield your own piece. Black pieces cost no skips.");
                             Row(4, "Final round", "Only building is allowed. Any skips you owe still apply.",
                                 "Until then, T spends a shape to scout. P discards a shape to pass.");
                             Row(5, "Confirm or cancel", "Review the target and turn cost before you confirm. Esc cancels",
@@ -170,15 +180,15 @@ namespace Strategio
                 case Dialog.Results:
                     {
                         var rank = Game.Ranking;
-                        long best = Game.Map.Scores[rank[0]];
+                        long best = Game.Map.TopScore;
                         int winners = Game.Winners.Length;
                         string title = Game.PlagueWins ? "The Plague wins" : winners > 1 ? "Shared victory" : names[rank[0]] + " wins";
                         int h = 302 + 30 * rank.Length;
                         float y = 450 - h * .5f;
                         Sheet(768, h, title);
                         string summary = Game.Setup.PlagueEnabled
-                            ? "Players   " + Game.Map.CombinedPoints + "     /     The Plague   " + Game.Map.PlaguePoints +
-                                (Game.Map.Combined == Game.Map.PlagueScore ? "     /     Plague wins ties" : "")
+                            ? "Top player   " + Game.Map.TopPoints + "     /     The Plague   " + Game.Map.PlaguePoints +
+                                (best == Game.Map.PlagueScore ? "     /     Plague wins ties" : "")
                             : Game.Turn + " turns   /   " + Game.Filled + " tiles placed";
                         c.Text(summary, 800, y + 152, 21, Game.Setup.PlagueEnabled ? Silver : Muted, Bold, .5f);
                         int place = 0;

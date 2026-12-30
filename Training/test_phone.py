@@ -64,7 +64,9 @@ class PhoneTests(unittest.TestCase):
                 self.assertEqual(duel["state"]["turn"], 0)
                 self.assertEqual(duel["state"]["scores"], [0, 0])
                 self.assertEqual(duel["state"]["lastGrowth"], "Seed" if plague else "None")
-                self.assertEqual(duel["state"]["black"] > 0, plague)
+                self.assertEqual(duel["state"]["black"], int(plague))
+                self.assertEqual(duel["state"]["lastConversions"], [])
+                self.assertEqual(duel["state"]["lastShieldBreaks"], [])
                 self.assertEqual(duel["state"]["black"], len(duel["state"]["lastBlack"]))
                 self.call("move", expected=409, revision=duel["revision"], slot=0, kind=0, transform=0, x=0, y=0)
                 self.assertEqual(self.call("status"), duel)
@@ -74,6 +76,7 @@ class PhoneTests(unittest.TestCase):
                     self.assertTrue(state["watch"])
                     self.assertEqual(state["plague"], plague)
                     self.assertEqual(len(state["scores"]), 2)
+                    self.assertEqual(state["topScore"], max(state["scores"]))
                     self.assertEqual(len(state["territory"]), 64)
                     self.assertEqual(state["replies"], [])
                     if state["finished"]:
@@ -82,6 +85,14 @@ class PhoneTests(unittest.TestCase):
                     duel = self.call("next", revision=revision)
                     self.assertEqual(duel["state"]["turn"], state["turn"] + 1 + len(duel["state"]["skipped"]))
                     self.assertEqual(duel["state"]["lastMove"]["seat"], state["seat"])
+                    next_state = duel["state"]
+                    draws = {next_state["ids"][i] for i in next_state["lastBlack"]}
+                    slots = len(next_state["skipped"]) + int(not next_state["finished"])
+                    self.assertEqual(len(draws) + len(next_state["lastShieldBreaks"]), slots if plague else 0)
+                    self.assertEqual(len(next_state["lastBlack"]), len(draws))
+                    self.assertEqual(next_state["lastMove"]["converted"], len(next_state["lastConversions"]))
+                    self.assertEqual(next_state["lastMove"]["brokenShields"], len(next_state["lastShieldBreaks"]))
+                    self.assertTrue(set(next_state["lastConversions"]).issubset(next_state["lastBlack"]))
                     if state["finalRound"]:
                         self.assertEqual(duel["state"]["lastMove"]["kind"], 0)
                     if not plague:
@@ -94,7 +105,7 @@ class PhoneTests(unittest.TestCase):
                     self.assertEqual(state["lastBlack"], [])
                     self.assertEqual(state["lastGrowth"], "None")
                 self.assertGreaterEqual(state["plagueScore"], state["black"])
-                self.assertEqual(state["winner"] == "plague", plague and state["plagueScore"] >= state["combined"])
+                self.assertEqual(state["winner"] == "plague", plague and state["plagueScore"] >= state["topScore"])
                 self.call("next", expected=409, revision=revision)
                 self.assertEqual(self.call("status"), duel)
 

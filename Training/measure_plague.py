@@ -21,8 +21,8 @@ def dimensions(text):
 def measure(worker, policy, w, h, games, seed):
     # A size gets the same deals regardless of order or the other sizes tested.
     rng = random.Random(seed + 100 * w + h)
-    wins = ties = sieges = stalls = cleared = points = black = territory = turns = 0
-    pierces = breaks = shields = reseeds = 0
+    wins = ties = sieges = cleared = points = black = territory = turns = 0
+    pierces = breaks = shields = reseeds = conversions = wall_breaks = 0
     for _ in range(games):
         worker.act(policy, dict(op="start", width=w, height=h, plague=True, watch=True,
                                 seed=rng.randrange(2**31), side=SIDE, k=CANDIDATES))
@@ -32,9 +32,11 @@ def measure(worker, policy, w, h, games, seed):
             # state contains the seed. A finished state can only add skipped draws.
             slots = len(g["skipped"]) + int(not g["finished"])
             turns += slots
-            if g["black"]:
-                draws = {g["ids"][i] for i in g["lastBlack"]}
-                stalls += slots - len(draws)
+            draws = {g["ids"][i] for i in g["lastBlack"]}
+            if len(draws) + len(g["lastShieldBreaks"]) != slots or len(g["lastBlack"]) != len(draws):
+                raise RuntimeError("Each scheduled turn must add one black tile or break a shield.")
+            conversions += len(g["lastConversions"])
+            wall_breaks += len(g["lastShieldBreaks"])
             if g["finished"]:
                 break
             worker.act(policy, dict(op="next"))
@@ -44,21 +46,22 @@ def measure(worker, policy, w, h, games, seed):
             breaks += action["absorbed"]
             shields += action["kind"] == 2
             reseeds += action["reseeded"]
-        combined = g["combined"]
-        if (g["winner"] == "plague") != (g["plagueScore"] >= combined):
-            raise RuntimeError("Winner and combined scores disagree.")
+        leader = max(g["scores"])
+        if (g["winner"] == "plague") != (g["plagueScore"] >= leader):
+            raise RuntimeError("Winner and leading score disagree.")
         wins += g["winner"] == "plague"
-        ties += g["plagueScore"] == combined
+        ties += g["plagueScore"] == leader
         cleared += g["black"] == 0
         black += g["black"]
         territory += g["plagueScore"] - g["black"]
-        points += combined
+        points += leader
     print(f"{w}x{h}  {wins}/{games} Plague wins ({wins/games:.1%}, {ties} on equal scores)  "
           f"clear at finish {cleared}/{games}  "
-          f"per turn: team {points/turns:.3f}, Plague {(black+territory)/turns:.3f} "
+          f"per turn: leader {points/turns:.3f}, Plague {(black+territory)/turns:.3f} "
           f"({black/turns:.3f} tiles + {territory/turns:.3f} territory)  "
           f"per game: sieges {sieges/games:.2f} ({breaks/games:.2f} breaks, {pierces/games:.2f} pierces), "
-          f"reinforcements {shields/games:.2f}, reseeds {reseeds/games:.2f}, stalls {stalls/games:.3f}", flush=True)
+          f"reinforcements {shields/games:.2f}, reseeds {reseeds/games:.2f}, conversions {conversions/games:.3f}, "
+          f"shields broken by Plague {wall_breaks/games:.3f}", flush=True)
 
 
 def main():

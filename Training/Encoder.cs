@@ -70,8 +70,7 @@ static class Encoder
             g[baseIndex] = (float)map.Scores[seat] / Territory.Unit / unit;
             g[baseIndex + 1] = game.TileCount(seat) / unit;
             g[baseIndex + 2] = game.SkipCount(seat);
-            // Reserve inputs 13 and 20 so version 3 checkpoints keep their existing layout.
-            g[baseIndex + 3] = 0;
+            // Slots 13 and 20 carry board positions, filled in after the scan.
             var tray = game.Tray(seat);
             g[baseIndex + 4] = tray.Count / (float)game.Setup.Deal;
             int tiles = 0;
@@ -85,7 +84,7 @@ static class Encoder
             g[baseIndex + 6] = g[baseIndex] + game.PlayableTiles(seat) / unit;
         }
         g[24] = g[10] - g[17];
-        g[25] = g[10] + g[17] - g[8];
+        g[25] = (float)(map.TopScore - map.PlagueScore) / Territory.Unit / unit;
         g[26] = g[16] - g[23];
         g[27] = game.Remaining / unit;
         g[28] = game.Turn % 2;
@@ -94,10 +93,11 @@ static class Encoder
         g[31] = (w * h - game.Filled - map.Plagued) / (float)(w * h);
         for (int i = 0; i < deal.Length; i++) g[74 + i] = deal[i];
 
-        // Last reserved global. A recent siege affects the next turn's opening draw.
-        g[95] = game.SmallerNextDraw ? 1 : 0;
+        // Keep the retired siege input reserved for version 3 checkpoints.
+        g[95] = 0;
         short* actions = (short*)(g + Globals);
         byte* board = (byte*)(actions + k * ActionShorts);
+        int newestId = 0, newestIndex = 0;
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
@@ -106,6 +106,11 @@ static class Encoder
                 int seat = game.Board[x, y], id = game.PieceId[x, y];
                 if (id != 0)
                 {
+                    if (id < newestId)
+                    {
+                        newestId = id;
+                        newestIndex = 1 + x + w * y;
+                    }
                     a[seat == Plague.Black ? 3 : seat == me ? 1 : 2] = 1;
                     if (game.Fortified(id)) a[8] = 1;
                     a[9] = (byte)game.SizeOf(id);
@@ -119,6 +124,9 @@ static class Encoder
                 if (owner == Plague.Black || (mask & 4) != 0) a[6] = 1;
                 if (map.Enclosed[x, y]) a[7] = 1;
             }
+        // Use the unpadded board in both slots. Zero means no such square.
+        g[13] = newestIndex / (float)(w * h);
+        g[20] = game.PendingBreach is Cell wall ? (1 + wall.x + w * wall.y) / (float)(w * h) : 0;
 
         Span<Cell> cells = stackalloc Cell[5];
         for (int i = 0; i < node.Count; i++)
@@ -127,8 +135,8 @@ static class Encoder
             var move = node.Choices[i];
             int count = move.CopyCells(game, cells);
             a[5] = 1;
-            // Both types are attacks. The extra flag distinguishes a two-skip
-            // kill from a normal attack that only removes the shield.
+            // Distinguish a piercing kill from a shield break. The target flag
+            // at 29 identifies black pieces, whose tactics never incur a skip.
             a[6 + (move.Kind == 4 ? 1 : move.Kind)] = 1;
             if (move.Kind == 4) a[23] = 1;
             a[10] = (short)move.Cost(game);

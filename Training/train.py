@@ -18,8 +18,8 @@ from arena import Arena, WORKER, row_bytes, sample_board
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-# Re-evaluate champions under 4.3.1, where a hit no longer shields the whole player.
-EVAL_RULES = 8
+# Re-rate champions with one black tile per duel turn and wall conversion when surrounded.
+EVAL_RULES = 10
 
 
 def arguments():
@@ -293,7 +293,7 @@ def train(a):
         now = time.perf_counter()
         rates = {k + "_s": round((counts[k] - last[k]) / max(.001, now - mark), 2)
                  for k in ("games", "moves", "nodes")}
-        row = dict(**counts, **metrics, **rates, status=status, actors=a.actors, sims=a.sims,
+        row = dict(**counts, **metrics, **rates, game_rules=EVAL_RULES, status=status, actors=a.actors, sims=a.sims,
                    device=label, elapsed=round(now-start+prior_time, 2),
                    utc=datetime.now(timezone.utc).isoformat(), replay=replay.count)
         with log.open("a", encoding="utf-8") as f:

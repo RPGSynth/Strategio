@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../Assets/Strategio/*.cs" />
     <Compile Include="../Assets/scripts/Palette/RandomPolyomino.cs" />
+    <Compile Include="../Training/Actions.cs" />
     <EmbeddedResource Include="../Assets/Strategio/Resources/Type.bytes" LogicalName="Types" />
   </ItemGroup>
 </Project>

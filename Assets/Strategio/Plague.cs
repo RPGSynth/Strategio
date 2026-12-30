@@ -1,96 +1,51 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace Strategio
 {
-    // One neutral draw before each scheduled turn. The deck is a snapshot, so
-    // choosing a tactic or spending the last copy cannot starve the Plague.
+    // One square per growth. Pick squares uniformly, so a bay touching
+    // several black edges never receives extra lottery entries.
     public sealed class Plague
     {
         public const int Black = -2;
-        public const int MaxSize = 3;
-        public enum Growth { None, Seed, Spread, Contained }
-        readonly (int Size, Shape[] Pieces)[] bySize;
-        readonly int seed;
-        readonly double extraDraws, siegeDraws;
-        internal double MeanSize { get; }
-        internal double SiegeMeanSize { get; }
-        internal bool SiegeRelief => siegeDraws > 0;
+        public enum Growth { None, Seed, Spread, Convert, BreakShield, Waiting }
+        readonly int seed, turns, attempts;
         readonly List<Cell> candidates = new List<Cell>();
+        Cell? breachedWall;
+        internal Cell? PendingBreach => breachedWall;
 
-        public Plague(IEnumerable<Shape> deck, int matchSeed, Rules setup)
+        public Plague(int matchSeed, Rules setup)
         {
-            // A partial final set can double the number of copies of one size.
-            // Give each available size one chance, then sample a whole piece
-            // from that size, including duplicate shapes in the starting trays.
-            bySize = deck.Where(piece => piece.Cells.Length <= MaxSize)
-                .GroupBy(piece => piece.Cells.Length).OrderBy(group => group.Key)
-                .Select(group => (group.Key, group.ToArray())).ToArray();
-            if (bySize.Length == 0) throw new ArgumentException("Plague needs at least one shape of up to three tiles.", nameof(deck));
             seed = matchSeed;
-            // Many opponents can lose interior tiles to a rival boundary.
-            // Longer games also average away the natural swing of the draw.
-            // Fix the odds before play, independent of anyone's actual score.
-            int turns = setup.Players * setup.Deal;
-            double length = Math.Max(0, 1 - 16.0 / turns);
-            double fill = turns * 6.0 / (setup.Width * setup.Height);
-            double cap = .49 + .10 * Math.Min(1, turns / 400.0);
-            double bias = Math.Min(cap, .20 + .035 * (setup.Players - 2) + .185 * length);
-            // Custom matches beyond 75% expected coverage leave fewer open
-            // routes and a higher proportion of trapped human tiles.
-            double crowding = Math.Max(0, (fill - .75) * 4);
-            double largeTable = Math.Min(1, (setup.Players - 2) / 3.0) * Math.Clamp((turns - 80) / 160.0, 0, 1);
-            extraDraws = bias * Math.Min(1, fill / .75) +
-                crowding * (.145 + .18 * length + .012 * setup.Players + .35 * largeTable);
-
-            // The shorter side limits how many open routes the Plague has.
-            // Leave boards up to 10 across alone. Stop increasing the effect
-            // at 20, and cap the total extra samples in very long games:
-            // the effect tapers off on boards larger than 20 x 20.
-            double span = Math.Clamp((Math.Min(setup.Width, setup.Height) - 10) / 10.0, 0, 1);
-            double seats = 2.0 / setup.Players;
-            double duration = Math.Min(1, turns / 18.0) * Math.Min(1, 48.0 / turns);
-            extraDraws += .22 * Math.Sqrt(span) * seats * duration * (1 - .7 * crowding);
-
-            // Clearing a rival group takes enemy tiles and costs a future turn.
-            // Bias the next two turn openings toward small pieces.
-            siegeDraws = 6 * span * span * seats;
-            MeanSize = MeanMinimum(extraDraws);
-            SiegeMeanSize = siegeDraws > 0 ? MeanMinimum(extraDraws + siegeDraws) : MeanSize;
+            turns = setup.Players * setup.Deal;
+            attempts = GrowthBudget(setup);
         }
 
-        // The search estimates growth before fitting or containment. For
-        // N draws the minimum reaches a size iff all N draws reach it.
-        double MeanMinimum(double extra)
+        // The Plague competes with one player's score. Giving it P attempts
+        // per round would make its growth outpace any one tray at large tables.
+        // Set the slope once at setup. See Docs/Plague-4.5.md for calibration.
+        internal static int GrowthBudget(Rules setup)
         {
-            int draws = 1 + (int)extra;
-            double fraction = extra - (int)extra, mean = 0;
-            for (int size = 1; size <= MaxSize; size++)
-            {
-                int count = 0;
-                foreach (var bin in bySize)
-                    if (bin.Size >= size) count++;
-                if (count == 0) break;
-                double p = (double)count / bySize.Length;
-                mean += Math.Pow(p, draws) * (1 - fraction + fraction * p);
-            }
-            return mean;
+            int players = setup.Players, turns = players * setup.Deal;
+            if (players == 2) return turns;
+            double perRound = Math.Min(4.9, .6 + 1.25 * Math.Sqrt(players));
+            double length = Math.Clamp(Math.Pow(48.0 / turns, .08), .8, 1.025);
+            return Math.Min(turns, (int)Math.Round(setup.Deal * perRound * length));
         }
-
-        // Only the starting deck is shared. Each branch has its own
-        // candidate list, including when several searches run concurrently.
-        internal Plague Fork(int? simulatedSeed) => new Plague(this, simulatedSeed ?? seed);
 
         Plague(Plague source, int matchSeed)
         {
-            bySize = source.bySize;
             seed = matchSeed;
-            extraDraws = source.extraDraws;
-            siegeDraws = source.siegeDraws;
-            MeanSize = source.MeanSize;
-            SiegeMeanSize = source.SiegeMeanSize;
+            turns = source.turns;
+            attempts = source.attempts;
+            breachedWall = source.breachedWall;
         }
+
+        internal Plague Fork(int? simulatedSeed) => new Plague(this, simulatedSeed ?? seed);
+        // Ceiling puts the first attempt on the opening turn. Subsequent
+        // attempts stay within one square of the same straight line.
+        int DueThrough(int turn) => (turn * attempts + turns - 1) / turns;
+        internal int DrawsAfter(int turn) => Math.Max(0, attempts - DueThrough(turn));
 
         static bool Touches(int[,] board, Cell p)
         {
@@ -102,78 +57,69 @@ namespace Strategio
             return false;
         }
 
-        // Try the selected shape at randomized open squares, allowing every
-        // orientation and every possible point of contact with the frontier.
-        Cell[] Find(int[,] board, Shape piece, Random rng)
+        internal Cell[] Draw(int[,] board, int[,] pieceIds, HashSet<int> shields,
+            int turn, int blackCount, out Growth mode)
         {
-            int w = board.GetLength(0), h = board.GetLength(1);
-            bool Fits(Shape shape, Cell anchor)
+            // A wipeout always reseeds immediately, even between scheduled
+            // attempts. Waiting leaves a pending breach intact.
+            if (blackCount > 0 && DueThrough(turn) == DueThrough(turn - 1))
             {
-                if (anchor.x < 0 || anchor.y < 0 || anchor.x + shape.Width > w || anchor.y + shape.Height > h)
-                    return false;
-                foreach (var offset in shape.Cells)
-                {
-                    var q = anchor + offset;
-                    if (board[q.x, q.y] != -1) return false;
-                }
-                return true;
+                mode = Growth.Waiting;
+                return Array.Empty<Cell>();
             }
-            Shape shape = rng.Next(2) == 1 ? piece.Flip() : piece;
-            for (int i = rng.Next(4); i > 0; i--) shape = shape.Rotate(true);
-            for (int r = 0; r < 8; r++)
-            {
-                if (r == 4) shape = shape.Flip();
-                int start = rng.Next(shape.Cells.Length);
-                foreach (var p in candidates)
-                    for (int i = 0; i < shape.Cells.Length; i++)
-                    {
-                        var off = shape.Cells[(start + i) % shape.Cells.Length];
-                        var anchor = new Cell(p.x - off.x, p.y - off.y);
-                        if (Fits(shape, anchor)) return shape.Cells.Select(c => c + anchor).ToArray();
-                    }
-                shape = shape.Rotate(true);
-            }
-            return Array.Empty<Cell>();
-        }
-
-        public Cell[] Draw(int[,] board, int turn, int blackCount, int capacity, out Growth mode, bool afterSiege = false)
-        {
-            // Only the opening and a complete wipeout permit a fresh landing.
-            // A surviving, enclosed Plague waits for an edge to reopen.
             var rng = new Random(unchecked(seed ^ (turn * 0x3569C193) ^ 0x5F1B7123));
             mode = blackCount == 0 ? Growth.Seed : Growth.Spread;
             candidates.Clear();
-            for (int y = 0; y < board.GetLength(1); y++)
-                for (int x = 0; x < board.GetLength(0); x++)
+            int w = board.GetLength(0), h = board.GetLength(1);
+            int newestId = 0;
+            Cell newest = default;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
                 {
+                    if (pieceIds[x, y] < newestId)
+                    {
+                        newestId = pieceIds[x, y];
+                        newest = new Cell(x, y);
+                    }
                     if (board[x, y] != -1) continue;
                     var p = new Cell(x, y);
-                    if (mode == Growth.Seed || Touches(board, p)) candidates.Add(p);
+                    if (blackCount == 0 || Touches(board, p)) candidates.Add(p);
                 }
-            for (int i = candidates.Count - 1; i > 0; i--)
+
+            // Only a completely closed frontier permits a conversion.
+            // Never jump over the wall or replace an entire player piece.
+            Cell? pending = breachedWall;
+            breachedWall = null;
+            if (candidates.Count == 0 && blackCount > 0)
             {
-                int j = rng.Next(i + 1);
-                (candidates[i], candidates[j]) = (candidates[j], candidates[i]);
+                int nearest = int.MaxValue;
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        var p = new Cell(x, y);
+                        if (board[x, y] < 0 || !Touches(board, p)) continue;
+                        int distance = Math.Abs(x - newest.x) + Math.Abs(y - newest.y);
+                        if (distance < nearest)
+                        {
+                            candidates.Clear();
+                            nearest = distance;
+                        }
+                        if (distance == nearest) candidates.Add(p);
+                    }
+                // Remember the first hit across turn boundaries and search
+                // forks. A reopened edge or a closer wall takes precedence.
+                Cell wall = pending.HasValue && candidates.Contains(pending.Value) ?
+                    pending.Value : candidates[rng.Next(candidates.Count)];
+                if (shields.Contains(pieceIds[wall.x, wall.y]))
+                {
+                    mode = Growth.BreakShield;
+                    breachedWall = wall;
+                }
+                else mode = Growth.Convert;
+                return new[] { wall };
             }
-            // Sample with replacement. A blocked draw retries smaller whole
-            // shapes from the same decks, down to a single tile.
-            double redraws = extraDraws + (afterSiege ? siegeDraws : 0);
-            int available = bySize.Length;
-            while (available > 0 && bySize[available - 1].Size > capacity) available--;
-            while (available > 0 && candidates.Count > 0)
-            {
-                int pick = rng.Next(available);
-                // Each extra draw keeps the smaller piece. An expected
-                // 1.2 extra draws means one plus a 20% chance of another.
-                for (double chance = redraws; chance > 0 && rng.NextDouble() < chance; chance--)
-                    pick = Math.Min(pick, rng.Next(available));
-                var pieces = bySize[pick].Pieces;
-                var growth = Find(board, pieces[rng.Next(pieces.Length)], rng);
-                if (growth.Length > 0) return growth;
-                available = pick;
-            }
-            mode = Growth.Contained;
-            return Array.Empty<Cell>();
+            if (candidates.Count == 0) throw new InvalidOperationException("No available square for Plague growth.");
+            return new[] { candidates[rng.Next(candidates.Count)] };
         }
     }
 }

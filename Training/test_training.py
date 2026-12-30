@@ -2,6 +2,7 @@
 from argparse import Namespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import unittest
 from unittest.mock import patch
 
@@ -9,11 +10,28 @@ import numpy as np
 import torch
 
 from arena import Arena, row_bytes, sample_board
+from monitor import _Run
 from network import CHECKPOINT_VERSION, Inference, Network
 from train import EVAL_RULES, Replay, resume_champion, update
 
 
 class Tests(unittest.TestCase):
+    def test_outcomes_after_rule_change(self):
+        with TemporaryDirectory() as folder:
+            log = Path(folder) / "metrics.jsonl"
+            run = _Run(folder)
+            rows = [
+                dict(step=10, eval_rules=8, eval_win=.99, plague_games=100, plague_wins=10),
+                dict(step=10, game_rules=9, plague_games=100, plague_wins=10),
+                dict(step=20, game_rules=9, plague_games=105, plague_wins=14),
+            ]
+            log.write_text("".join(json.dumps(r) + "\n" for r in rows))
+            state = json.loads(run.snapshot())
+            self.assertEqual(state["rows"], rows[1:])
+            self.assertIsNone(state["evaluation"])
+            self.assertEqual(state["recent"]["plague_games"], 5)
+            self.assertEqual(state["recent"]["plague_wins"], 4)
+
     def test_resume_champion(self):
         with TemporaryDirectory() as folder:
             a = Namespace(run=Path(folder), actors=4, candidates=4, max_side=8)
@@ -85,6 +103,7 @@ class Tests(unittest.TestCase):
                     self.assertEqual(g[0], row[2])
                     self.assertAlmostEqual(g[8] * (row[3]*row[4])**.5, s["plagueScore"], places=4)
                     self.assertAlmostEqual(g[10] * (row[3]*row[4])**.5, row[7+int(row[0])], places=4)
+                    self.assertAlmostEqual(g[25] * (row[3]*row[4])**.5, max(s["scores"]) - s["plagueScore"], places=4)
                 replay.append(roots, pi, info)
         self.assertEqual(modes, {False, True})
         self.assertGreater(len(shapes), 4)

@@ -87,7 +87,8 @@ namespace Strategio
             Next();
             interactive = false;
             if ((shield || attack) && Game.Turn == Game.LastActionTurn)
-                Note(shield ? "Shield added. Your supporting shape was spent." :
+                Note(Game.LastShieldBreaks.Count > 0 ? "The Plague broke a shield. The tile stays in place." :
+                    shield ? "Shield added. Your supporting shape was spent." :
                     breaking ? "Shield broken. The piece stays on the board." : "Siege successful.");
         }
 
@@ -163,7 +164,7 @@ namespace Strategio
             Tray();
         }
 
-        void PlagueStatus()
+        void PlagueStatus(int growth, int conversions, int breaks)
         {
             bool hot = Hover(409, 15, 222, 46);
             c.Box(409, 15, 222, 46, 12, 0x0b111c);
@@ -174,15 +175,19 @@ namespace Strategio
             c.Text(points, 618, 38, Min(21, 21 * 62 / c.Measure(points, 21, Bold)), Ivory, Bold, 1);
             if (Hit(hot)) { returnTo = Dialog.None; Open(Dialog.Outbreak); }
             string status;
-            if (Game.Reveal) status = "Players   " + Game.Map.CombinedPoints;
+            if (Game.Reveal) status = "Top player   " + Game.Map.TopPoints;
+            else if (breaks > 0) status = growth == 0 ? "Shield broken" :
+                "+" + growth + " / " + breaks + (breaks == 1 ? " shield lost" : " shields lost");
+            else if (conversions > 0) status = conversions == growth ? "Converted   +" + conversions :
+                "+" + growth + " / " + conversions + " converted";
+            else if (Game.Turn != Game.LastActionTurn && growth > 0) status = "Total growth   +" + growth;
             else if (Game.LastGrowth == Plague.Growth.Seed)
-                status = (Game.Turn == 0 ? "Opening   +" : "Return   +") + Game.LastBlack.Count;
-            else if (Game.Turn != Game.LastActionTurn) status = "Total growth   +" + Game.LastBlack.Count;
-            else if (Game.LastGrowth == Plague.Growth.Contained) status = "Contained";
+                status = (Game.Turn == 0 ? "Opening   +" : "Return   +") + growth;
             else if (Game.LastGrowth == Plague.Growth.None) status = "";
-            else if (Game.SmallerNextDraw) status = "Smaller pieces likely";
-            else status = "Spread   +" + Game.LastBlack.Count;
-            c.Text(status, 1157, 39, 18, Game.Reveal ? Ivory : Silver, Bold, 1);
+            else if (growth == 0) status = Game.ProjectedGrowth == 0 ? "Growth complete" :
+                Game.PendingBreach.HasValue ? "Wall threatened" : "Waiting";
+            else status = "Spread   +" + growth;
+            c.Text(status, 1157, 39, 18, Game.Reveal ? Ivory : conversions + breaks > 0 ? Gold : Silver, Bold, 1);
         }
 
         void Board()
@@ -195,7 +200,10 @@ namespace Strategio
             int span = Span(zoom);
             float step = space / span;
             bool area = Over(cx - space / 2, cy - space / 2, space, space);
-            if (Game.Setup.PlagueEnabled) PlagueStatus();
+            var lastBlack = Game.LastBlack;
+            var conversions = Game.LastConversions;
+            var shieldBreaks = Game.LastShieldBreaks;
+            if (Game.Setup.PlagueEnabled) PlagueStatus(lastBlack.Count, conversions.Count, shieldBreaks.Count);
             if (Small(cx - 119, 39, "minus", zoom > 0, false, 18)) zoom--;
             if (Small(cx + 119, 39, "plus", zoom < maxZoom, false, 18)) zoom++;
             if (Small(cx + 172, 39, "fit", true, false, 18)) ResetView();
@@ -265,7 +273,6 @@ namespace Strategio
             var side = new Point(0, half.X);
             float bounce = Math.Clamp((c.Time - placedAt) * 5, 0, 1);
             int last = Game.LastPlaced;
-            var lastBlack = Game.LastBlack;
             int inspect = -1;
             float pitch = Min(66, 376f / Game.Setup.Players);
             if (Over(38, 330, 322, pitch * Game.Setup.Players))
@@ -279,11 +286,13 @@ namespace Strategio
                     c.Well(p, half, side, territory ? 0x172b42 : shade, x * 31 + y);
                     if (owner == Plague.Black)
                     {
-                        bool recent = lastBlack.Contains(new Cell(x, y));
+                        var cell = new Cell(x, y);
+                        bool recent = lastBlack.Contains(cell);
                         float scale = recent ? 1 + .14f * Sin(PI * bounce) : 1;
                         c.Obsidian(p, half * scale, side * scale, x + 17 * y);
                         if (recent && !territory)
-                            c.Box(p.X - half.X, p.Y - half.X, 2 * half.X, 2 * half.X, step * .11f, Silver,
+                            c.Box(p.X - half.X, p.Y - half.X, 2 * half.X, 2 * half.X, step * .11f,
+                                conversions.Contains(cell) ? Gold : Silver,
                                 .78f + .2f * Sin(c.Time * 2), Math.Clamp(step * .052f, 1, 3));
                     }
                     else if (territory)
@@ -303,6 +312,9 @@ namespace Strategio
                     {
                         float scale = id == last ? 1 + .16f * Sin(PI * bounce) : 1;
                         c.Jewel(p, half * scale, side * scale, Colors[owner], x + 17 * y);
+                        if (shieldBreaks.Contains(new Cell(x, y)) || Game.PendingBreach?.Equals(new Cell(x, y)) == true)
+                            c.Box(p.X - half.X, p.Y - half.X, 2 * half.X, 2 * half.X, step * .11f,
+                                Gold, .92f, Math.Clamp(step * .052f, 1, 3));
                         if (inspect >= 0 && owner != inspect)
                             c.Box(p.X - half.X, p.Y - half.X, 2 * half.X, 2 * half.X, step * .09f, Ink, .79f);
                         if ((labels || inspect == owner) && step >= 16 && id != aimed)
@@ -354,11 +366,11 @@ namespace Strategio
                     "Shielded target. Place beside it to choose how to attack." :
                     "Click to target this " + Game.SizeOf(aimed) + "-tile piece.");
             if (territory) hint = "Stars mark territory. Stripes show a split. Crosses score zero.";
-            if (Game.Setup.PlagueEnabled && Over(409, 15, 222, 46)) hint = "Click for rules. Beat its total together. The Plague wins ties.";
+            if (Game.Setup.PlagueEnabled && Over(409, 15, 222, 46)) hint = "The Plague wins if it ties or beats the top player. Click for rules.";
             if (Game.CanUseTactics && !tactical && !territory && active && hovered != 0)
             {
                 if (Game.Fortified(hovered)) hint = Game.Board[target.x, target.y] == Game.Seat ?
-                    "Your shield stays until an attack breaks it." : "Shielded piece. Right-click to prepare an attack.";
+                    "A shield stops one ordinary attack or Plague conversion." : "Shielded piece. Right-click to prepare an attack.";
                 else if (Game.Board[target.x, target.y] == Plague.Black)
                     hint = "Plague piece. Right-click to attack or press G to shield it.";
             }
@@ -377,6 +389,7 @@ namespace Strategio
                     if (!valid) Symbol(p, "x", step * .54f, Ivory);
                 }
             }
+            bool inspectingGrowth = false;
             if (active && inGrid && (!Reviewing || input.Click))
             {
                 Pointer = true;
@@ -406,6 +419,13 @@ namespace Strategio
                             SoundAt(0);
                         }
                     }
+                }
+                else if (!tactical && !input.Click && (conversions.Contains(target) || shieldBreaks.Contains(target) ||
+                    Game.PendingBreach?.Equals(target) == true))
+                {
+                    inspectingGrowth = true;
+                    hint = conversions.Contains(target) ? "The Plague took this tile because all its edges were blocked." :
+                        "The Plague broke this shield. Open a black edge to save the tile.";
                 }
                 else
                 {
@@ -438,8 +458,11 @@ namespace Strategio
                 DrawPreview(pendingAnchor.Value, true, true);
                 if (active && inGrid) Pointer = true;
                 hint = "Click another square to move the preview. Esc returns to your tray.";
+                if (removing && aimed < 0 && Game.SizeOf(aimed) == Game.Map.Plagued &&
+                    (!ShieldAttack || pendingPierce == true))
+                    hint = "Last black piece. Removing it lets the Plague return anywhere.";
             }
-            bool showingNotice = c.Time < until && notice != "";
+            bool showingNotice = !inspectingGrowth && c.Time < until && notice != "";
             c.Text(showingNotice ? notice : hint, cx, 856, 18, showingNotice ? Pale : Muted, Sans, .5f);
         }
 
@@ -487,7 +510,7 @@ namespace Strategio
                     int upcoming = Game.SeatAt(next);
                     int owed = Game.SkipCount(upcoming);
                     if (Reviewing && marked.HasValue && upcoming == Game.Seat)
-                        owed += pendingPierce == true ? 2 : 1;
+                        owed += Game.TacticSkipCost(marked.Value, pendingPierce == true);
                     if (skipped[upcoming] >= owed) break;
                     skipped[upcoming]++;
                     next++;
@@ -584,7 +607,7 @@ namespace Strategio
             {
                 void Option(float y, bool pierce)
                 {
-                    bool allowed = !pierce || Game.CanPierce;
+                    bool allowed = !pierce || Game.CanPierceTarget(marked.Value);
                     bool hot = allowed && Hover(x, y - 40, w, 80);
                     if (Hit(hot) || (allowed && interactive && !used && input.Key == (pierce ? "2" : "1")))
                     {
@@ -599,8 +622,10 @@ namespace Strategio
                     c.Dot(center, 8, Ink);
                     if (selected) c.Dot(center, 5, Gold);
                     c.Text(pierce ? "Pierce shield" : "Break shield", x + 54, y - 13, 20, selected ? Pale : allowed ? Ivory : Muted, Bold);
+                    int skips = Game.TacticSkipCost(marked.Value, pierce);
                     string effect = !allowed ? "Needs two future turns" :
-                        pierce ? "Remove piece  /  Skip 2 turns" : "Piece stays  /  Skip 1 turn";
+                        (pierce ? "Remove piece" : "Piece stays") + "  /  " +
+                        (skips == 0 ? "No skips" : skips == 1 ? "Skip 1 turn" : "Skip 2 turns");
                     c.Text(effect, x + 54, y + 15, 17, allowed ? Silver : Muted);
                 }
                 Option(525, false);
@@ -615,7 +640,8 @@ namespace Strategio
                     x, 540, 24, Ivory, Bold);
                 c.Text(fortifying ? "Your selected shape is spent." : Game.SingleFallback ? "Use this shape for one tile." :
                     removing ? "Your attacking shape stays." : "Your shape stays on the board.", x, 580, 18, Silver);
-                c.Text(marked.HasValue ? "Skip your next turn" : Game.FinalRound ? "Your final build" : "No turns skipped",
+                c.Text(marked.HasValue && Game.TacticSkipCost(marked.Value) > 0 ? "Skip your next turn" :
+                    Game.FinalRound ? "Your final build" : "No turns skipped",
                     x, 633, 20, Gold, Bold);
             }
 
@@ -696,7 +722,10 @@ namespace Strategio
             if (Button(x + 170, 727, 158, 56, fortifying ? "Cancel" : "Fortify", false, fortifying ? "x" : "shield", CanAim(true))) Aim(true);
             if (removing || fortifying)
             {
-                string cost = ShieldAttack && Game.CanPierce ? "Choose one or two skips." :
+                string cost = !marked.HasValue && Game.Map.Plagued > 0 ? "No skips for black targets." :
+                    marked.HasValue && Game.TacticSkipCost(marked.Value) == 0 ?
+                        (fortifying ? "Spend this shape. No skips." : "No turns skipped.") :
+                    ShieldAttack && Game.CanPierceTarget(marked.Value) ? "Choose one or two skips." :
                     fortifying ? "Spend this shape and skip." : "You skip your next turn.";
                 c.Text(cost, x + w / 2, 816, 19, Gold, Bold, .5f);
                 c.Text(marked.HasValue ? "Esc to change the target" : "Esc to cancel", x + w / 2, 845, 17, Muted, Sans, .5f);

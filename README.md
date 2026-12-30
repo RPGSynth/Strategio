@@ -1,6 +1,6 @@
 # Strategio
 
-A local territory game for 2–16 players. Pick a shape, turn it to fit and close off pockets of the board. With **The Plague** enabled, everyone must beat the Plague’s territory score together before anyone can win.
+A local territory game for 2–16 players. Pick a shape, turn it to fit and close off pockets of the board. With **The Plague** enabled, the leading player must also beat its score. The Plague wins ties.
 
 ![Strategio setup with the optional Plague and polished pieces on the brass-edged board](Docs/Setup.png)
 
@@ -22,7 +22,7 @@ Pick a shape from your tray, rotate or flip it, then click a square to **preview
 
 Review the placement, target and skip cost, then click **Confirm** or press **Enter**. Choose **Cancel** or press **Esc** to return to the tray with the same shape, orientation and target. Previewing never spends a turn or reveals a new Plague draw. **Confirmed moves are final.**
 
-Each action spends the selected shape. A siege or fortification also costs your next turn. Piercing a shield costs two future turns.
+Each action uses your current turn and the selected shape. **Tactics against black pieces never cost a future turn.** Against player pieces, a siege or fortification costs one future turn and piercing a shield costs two.
 
 The deal limits the total number of tiles to the board area. If no shape from your remaining tray fits anywhere, even after rotation and reflection, you can build one square with a shape. This keeps every seat in play even at 4 × 4 with 16 players in classic mode. **Each player must build on their final scheduled turn unless they already owe a skip.** This also applies to a one-round match. The game ends as soon as the last scheduled turn is resolved.
 
@@ -32,34 +32,41 @@ The deal limits the total number of tiles to the board area. If no shape from yo
 
 ## The Plague
 
-**The Plague moves first** on every scheduled turn, including the first turn and any turns that players skip. It tries to place one black shape of **one to three tiles**. Each draw first picks among the eligible sizes with equal odds, then picks a whole shape of that size from the pooled starting trays with replacement. Extra copies of one size no longer make it more likely. Players keep their own shapes. No further draw occurs after the final turn.
+**The Plague moves first.** Each attempt can add **one black square**. In duels it acts before every player turn. With 3–16 players the game spaces attempts evenly across the match, starting on turn one. Skipped turns advance the same schedule. No growth occurs after the final turn. Open **Match length** or click the black counter to see the schedule.
 
-The first piece can land anywhere. While any black piece survives, every new shape must share an edge with a black square. A blocked draw tries smaller shapes. Seal all open edges and the Plague must wait for a gap. Destroy its **last** piece and it can land anywhere again at the start of the next turn. Each black shape is a separate target. Click the black counter for the rules. A silver outline marks new growth.
+1. **Seed.** The first black square lands on a random empty cell. Wiping out the last black piece triggers a new seed at the start of the next turn.
+2. **Spread.** If any black square has an open edge, choose uniformly among the distinct empty squares next to black. Only horizontal and vertical neighbours count.
+3. **Convert.** When every black edge is blocked, one bordering player square turns black. Choose the closest to the newest surviving black square by adding the horizontal and vertical distances. Equal distances are settled at random. A conversion can split a shape. Each connected remnant becomes its own piece.
+4. **Break a shield.** A shield on the chosen piece absorbs the entire attempt. The shield breaks and the tile stays put. If the Plague is still surrounded on its next attempt, it targets the same square. Opening an edge lets it spread normally again.
 
-**Each black square scores one point for the Plague alone**, even inside a captured or shared region. Black tiles also form walls and vote for territory. Add the Plague’s share of captured empty squares to its tile count. Compare that score with all players’ exact points combined at the end of the last turn.
+Each black tile is a separate target. A silver outline marks new growth on desktop. Gold marks a conversion or a broken shield.
 
-- If the Plague equals or exceeds that total, the Plague wins. Nobody earns a player victory.
-- If the players beat the Plague, the highest individual score wins. Tied leaders share first place.
+**Each black square scores one point for the Plague alone**, even inside a captured or shared region. Black tiles also form walls and vote for territory. Add the Plague’s share of captured empty squares to its tile count. At the end of the last turn, compare that score with the **highest individual player score**, including exact fractions.
+
+- The Plague wins if it matches or beats the leader. With Azure on 26, Crimson on 90 and the Plague on 107, the Plague wins by 17.
+- If the leader beats the Plague, the highest individual score wins. Tied leaders above the Plague share first place.
 - With the Plague switched off, only individual territory scores matter.
 
 ### Board size and balance
 
-In a four-round Plague game each player gets shapes of sizes **1, 3, 3 and 5** in random order. That keeps the 12-tile total and allows three-tile outbreaks. Classic deals are unchanged. At 32 squares per player, allowing another 12 for opposing draws leaves eight squares per player for paths and pockets. Automatic length gives players roughly 36% board coverage before tactics. The Plague’s coverage depends on the eligible shapes, available space and attacks. Custom rounds range from four to the board area divided by six times the player count, rounded down. The game reserves space for every unspent player tile and at least one black square per remaining turn.
+The four-round Plague deal gives each player shapes of sizes **1, 3, 3 and 5** in random order. Automatic deals aim for about 36% player coverage before tactics. Custom Plague games allow four rounds up to the board area divided by six times the player count, rounded down.
 
-The Plague still places at most one shape per turn. It sometimes samples extra shapes from the starting decks and keeps the smallest. The odds account for match length, crowding and player count. They never depend on the score.
-
-**When both sides exceed 10 squares**, the Plague favours smaller shapes as the shorter side grows, up to 20 squares across. If a siege removes at least two rival player tiles, the next two draws favour smaller shapes even more. Breaking a shield or removing a single tile does not trigger this effect. Consecutive effects never stack.
-
-See the [matched 4.3 comparisons](Docs/Deal-comparison.md) for the effect of changing one round or one row. The [historical balance study](Docs/Plague-balance.md) covers earlier versions of the phone AI and the wide-board adjustment.
+In an automatic 20 × 20 duel, each player gets 24 turns and 72 tiles. The Plague gets 48 attempts. Every black tile removed and every shield broken by the Plague costs it one tile from that total. Claimed territory can still change its score by several points at once. See the [4.5 balance tests](Docs/Plague-4.5.md) for results by board size and player count.
 
 ## Tactics
 
-For both siege and fortification, the selected shape must fit on empty squares and share an edge with the target. Each skipped turn still starts with a Plague draw and costs no additional shape.
+For both siege and fortification, the selected shape must fit on empty squares and share an edge with the target. Skipped turns cost no additional shape and still count toward Plague growth.
 
-- **Siege** removes an unshielded rival or black shape of equal or smaller size. Your attacking shape stays on the board. Skip your next turn. Rivals can attack your other pieces immediately, even before you get another turn or while you owe skips. A shield protects only the piece you reinforced.
-- **Fortify** sacrifices the selected shape beside one of your pieces or a black piece. The sacrificed shape disappears. Skip your next turn. Only the chosen piece gains a shield. It lasts until removed, and shields cannot stack.
-- **Attack a shield** with an equal or larger shape. Select **Break shield** or **Pierce shield** before confirming. You keep your attacking piece in either case. **Break** removes just the shield and costs one future turn. The target survives and is immediately vulnerable to another attack. **Pierce shield** removes both shield and target and costs two future turns. You must have both turns left to choose it.
-- A siege, shield break or fortification in the penultimate round costs your final turn. A piercing attack needs two later rounds. In the final round you can only build, even against the Plague. Existing skips resolve automatically.
+| Action | Effect | Future turns skipped for a player piece | Future turns skipped for a black piece |
+| --- | --- | ---: | ---: |
+| Siege | Remove the unshielded target | 1 | 0 |
+| Break shield | Remove only the shield | 1 | 0 |
+| Pierce shield | Remove the shield and the target | 2 | 0 |
+| Fortify | Sacrifice your shape to shield the target | 1 | 0 |
+
+- **Attack** a rival or black piece with an equal or larger shape. Your attacking shape stays on the board. If the target has a shield, choose **Break** or **Pierce** before confirming. A piece that loses its shield is immediately open to attack.
+- **Fortify** one of your pieces or a black piece with any fitting shape. Your selected shape disappears. Only the target gains a shield. Shields last until broken and cannot stack. Other pieces can still be attacked while you owe skips.
+- **Penultimate round** allows all black tactics, including piercing. Against player pieces, only tactics costing one turn remain available. **Final round** allows only building, even against the Plague. Existing skips resolve automatically.
 - **Scout** spends a shape to see the territory map and scores. Other players can look away while the scout reviews the map. End scouting to hide it and hand over the board. During normal play the roster shows tile counts.
 - **Pass** discards your selected shape. Pass and Scout are unavailable in the final round.
 
@@ -75,7 +82,7 @@ A detached piece blocks the squares it occupies but cannot take the rest of the 
 
 Each tile can score at most one point. Exposed tiles score automatically. An enclosed tile bordering an empty pocket scores if its owner leads or ties in at least one pocket it borders. Fully buried tiles are judged separately for each piece. Only buried squares joined by an edge on the same piece form a group. Each distinct tile immediately around the group votes once, even if it is also buried. The group scores if its owner leads or ties. Black tiles always score for the Plague. Stars mark claimed spaces, stripes show splits and crosses mark trapped tiles worth zero.
 
-Fractions count exactly for ranking, with up to two decimals shown on screen. When the Plague is active, the collective score must first exceed its full score.
+Fractions count exactly for ranking, with up to two decimals shown on screen. The Plague wins an exact tie with the leading player.
 
 | Action | Controls |
 | --- | --- |

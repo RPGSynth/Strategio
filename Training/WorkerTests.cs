@@ -9,8 +9,67 @@ static class WorkerTests
         if (!ok) throw new InvalidOperationException("Worker self-test failed: " + issue);
     }
 
+    static unsafe void CheckConversion()
+    {
+        // Wrap the corner seed with five tiles. Converting either neighbor
+        // leaves one isolated tip and a connected group of three.
+        const int side = 8, k = 16;
+        var game = new Match(new Rules { Width = side, Height = side, Players = 2 }, 69);
+        var deal = new int[21];
+        foreach (var shape in game.Bag) deal[Encoder.TypeOf(shape)]++;
+        Check(game.Board[0, 0] == Plague.Black && new Choice(1, 3, 0, 0, 0).Apply(game) &&
+            game.LastGrowth == Plague.Growth.Convert && game.LastConversions.Count == 1, "corner wall conversion");
+        var wall = game.LastConversions[0];
+        var tip = wall + wall;
+        int single = game.PieceId[tip.x, tip.y], group = game.PieceId[1, 1];
+        Check(single > 0 && group > 0 && single != group && game.SizeOf(single) == 1 && game.SizeOf(group) == 3,
+            "conversion splits the target");
+
+        var node = new Node(game, k, new Random(17));
+        int slot = Enumerable.Range(0, game.Bag.Count).First(i => game.Bag[i].Cells.Length == 1);
+        var anchor = tip + wall;
+        node.Choices[0] = new Choice(slot, 0, anchor.x, anchor.y, 1, tip.x, tip.y);
+        byte* row = stackalloc byte[Encoder.Bytes(side, k)];
+        Encoder.Write(row, side, game, node, deal);
+        float* globals = (float*)row;
+        Check(globals[13] == (1 + wall.x + side * wall.y) / (float)(side * side) && globals[20] == 0,
+            "converted square is newest, no breach pending");
+        short* attack = (short*)((float*)row + Encoder.Globals);
+        byte* board = (byte*)(attack + k * Encoder.ActionShorts);
+        Check(attack[24] == 1 + tip.x + side * tip.y && attack[25] == 0 && attack[30] == 1,
+            "only the chosen fragment is encoded as the attack target");
+        Check(board[Encoder.Planes * (1 + side) + 9] == 3 &&
+            board[Encoder.Planes * (wall.x + side * wall.y) + 3] == 1, "fragment size and converted tile observation");
+        var fork = game.Fork();
+        Check(node.Choices[0].Apply(fork) && fork.TileCount(0) == 3 && fork.SizeOf(group) == 3 &&
+            game.TileCount(0) == 4 && game.PieceId[tip.x, tip.y] == single, "independent fragment attack in search");
+
+        // The same deal can seal three corner tiles with a single W piece.
+        // Reinforce it just before the Plague tries to break out.
+        game = new Match(game.Setup, 69);
+        Encoder.Write(row, side, game, new Node(game, k, new Random(17)), deal);
+        Check(globals[13] == 1f / (side * side) && globals[20] == 0, "corner seed is distinct from absence");
+        Check(game.Pass() && new Choice(1, 1, 0, 0, 0).Apply(game) && game.Map.Plagued == 3,
+            "sealed three-tile corner");
+        var newest = game.LastBlack.Single();
+        Check(new Choice(2, 0, 3, 0, 2, 2, 0).Apply(game) && game.LastGrowth == Plague.Growth.BreakShield &&
+            game.LastShieldBreaks.Count == 1 && game.LastBlack.Count == 0 && game.Map.Plagued == 3 &&
+            game.TileCount(1) == 5 && !game.Fortified(game.PieceId[2, 0]), "shield absorbs one growth");
+        var breach = game.LastShieldBreaks[0];
+        fork = game.Fork(127);
+        Encoder.Write(row, side, fork, new Node(fork, k, new Random(17)), deal);
+        Check(globals[13] == (1 + newest.x + side * newest.y) / (float)(side * side) &&
+            globals[20] == (1 + breach.x + side * breach.y) / (float)(side * side),
+            "shield break preserves the newest tile and marks its pending target on a search fork");
+        Check(fork.Pass() && fork.LastConversions.Contains(breach) && game.Board[breach.x, breach.y] == 1,
+            "the same wall square is converted if the Plague stays enclosed");
+        Encoder.Write(row, side, fork, new Node(fork, k, new Random(17)), deal);
+        Check(globals[20] == 0 && globals[95] == 0, "breach input clears after conversion");
+    }
+
     public static unsafe int Run()
     {
+        CheckConversion();
         // With cooled visits 3:2, a rounded-up float draw left a residual
         // of 4.77e-7 after both weights were subtracted, aborting training.
         float[] tail = { 0, MathF.Pow(3, 2.5f), MathF.Pow(2, 2.5f), 0 };
@@ -23,8 +82,9 @@ static class WorkerTests
         short* moves = (short*)(globals + Encoder.Globals);
         byte* board = (byte*)(moves + k * Encoder.ActionShorts);
         var rng = new Random(4080);
-        int broken = 0, smallerDraws = 0, kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
+        int broken = 0, kinds = 0, tested = 0, rescues = 0, losses = 0, wins = 0;
         int blackTactics = 0, openingTactics = 0, skips = 0, finalBuilds = 0, penultimateTactics = 0, bonus = 0;
+        int leaderLosses = 0, blackBreaks = 0;
         for (int seed = 0; seed < 96; seed++)
         {
             var (w, h, plague) = (seed % 4) switch
@@ -36,7 +96,7 @@ static class WorkerTests
             };
             var game = new Match(new Rules { Width = w, Height = h, Players = 2, PlagueEnabled = plague }, seed, seed / 2 % 2);
             Check(game.Turn == 0 && game.LastGrowth == (plague ? Plague.Growth.Seed : Plague.Growth.None) &&
-                game.Map.Plagued == game.LastBlack.Count && (game.Map.Plagued > 0) == plague, "pre-action Plague state");
+                game.Map.Plagued == game.LastBlack.Count && game.Map.Plagued == (plague ? 1 : 0), "pre-action Plague state");
             int[] deal = new int[21];
             foreach (var shape in game.Bag) deal[Encoder.TypeOf(shape)]++;
             while (!game.Finished)
@@ -47,11 +107,17 @@ static class WorkerTests
                 Encoder.Write(row, side, game, node, deal);
                 float scale = MathF.Sqrt(w * h);
                 Check(globals[0] == (plague ? 1 : 0) && globals[8] == (float)game.Map.PlagueScore / Territory.Unit / scale, "Plague observation");
+                Check(globals[25] == (float)(game.Map.Scores.Max() - game.Map.PlagueScore) / Territory.Unit / scale,
+                    "leader margin against the Plague");
                 if (game.Map.PlagueScore > game.Map.Plagued * Territory.Unit) bonus++;
                 Check(globals[12] == 0 && globals[19] == game.SkipCount(1 - seat), "skip observation");
-                Check(globals[13] == 0 && globals[20] == 0, "reserved checkpoint inputs");
-                Check(globals[95] == (game.SmallerNextDraw ? 1 : 0), "siege response flag");
-                if (game.SmallerNextDraw) smallerDraws++;
+                float Position(Cell p) => (1 + p.x + w * p.y) / (float)(w * h);
+                int newestId = game.PieceId.Cast<int>().Min();
+                Check(globals[13] == (newestId < 0 ? Position(game.PieceCells(newestId).Single()) : 0) &&
+                    globals[20] == (game.PendingBreach is Cell wall ? Position(wall) : 0),
+                    "Plague history uses the actual board dimensions");
+                Check(globals[95] == 0, "reserved siege input");
+                Check(game.ProjectedGrowth == (plague ? game.Remaining - 1 : 0), "one growth attempt per future duel slot");
                 Check(globals[6] == (game.SingleFallback ? 1 : 0), "fallback flag");
                 for (int x = 0; x < side; x++)
                     for (int y = 0; y < side; y++)
@@ -63,6 +129,7 @@ static class WorkerTests
                         Check((p[1] != 0) == (owner == seat) && (p[2] != 0) == (owner == 1 - seat) &&
                             (p[3] != 0) == (owner == Plague.Black), "seat-relative tiles");
                         int id = game.PieceId[x, y];
+                        if (owner == Plague.Black) Check(id < 0 && p[9] == 1, "each black tile is a separate piece");
                         Check(p[9] == (id == 0 ? 0 : game.SizeOf(id)) && (p[8] == 1) == game.Fortified(id), "piece size and shield");
                         Check((p[6] != 0) == (game.Map.Owner[x,y] == Plague.Black || (game.Map.SharedBy[x,y] & 4) != 0),
                             "Plague territory plane");
@@ -89,23 +156,32 @@ static class WorkerTests
                     Check(move.Apply(branch) && !branch.Scouting && branch.Turn == turn + 1 + branch.LastSkipped.Count,
                         "illegal action or Scout");
                     skips += branch.LastSkipped.Count;
+                    int draws = branch.LastSkipped.Count + (branch.Finished ? 0 : 1);
+                    Check(branch.LastBlack.Count + branch.LastShieldBreaks.Count == (plague ? draws : 0),
+                        "one black tile or one shield break per scheduled duel slot including skips");
+                    var conversions = branch.LastConversions;
                     if (move.Kind is 1 or 2 or 4)
                     {
                         int id = game.PieceId[move.TargetX, move.TargetY];
                         var target = game.PieceCells(id);
+                        bool breached = conversions.Any(p => game.PieceId[p.x, p.y] == id) ||
+                            branch.LastShieldBreaks.Any(p => game.PieceId[p.x, p.y] == id);
                         int paid = branch.LastSkipped.Count(p => p == seat) + branch.SkipCount(seat);
-                        Check(paid == (move.Kind == 4 ? 2 : 1), "tactic pays scheduled turns");
+                        Check(paid == (id < 0 ? 0 : move.Kind == 4 ? 2 : 1), "skip cost depends on target");
                         if (move.Kind == 4)
-                            Check(game.CanPierce && game.Fortified(id) && !branch.Fortified(id) &&
+                            Check((id < 0 || game.Round <= game.Setup.Deal - 2) && game.Fortified(id) && !branch.Fortified(id) &&
                                 branch.PieceId[move.TargetX, move.TargetY] != id, "piercing kills a shielded target");
                         if (move.Kind == 1 && game.Fortified(id))
                         {
-                            Check(!branch.Fortified(id) && branch.PieceId[move.TargetX, move.TargetY] == id, "shield stripped");
+                            Check(!branch.Fortified(id) && (breached || branch.PieceId[move.TargetX, move.TargetY] == id),
+                                "shield stripped");
                             broken++;
+                            if (id < 0) blackBreaks++;
                         }
                         if (move.Kind == 2)
-                            Check(!game.Fortified(id) && branch.Fortified(id) &&
-                                branch.TileCount(seat) == game.TileCount(seat), "sacrificed reinforcement");
+                            Check(!game.Fortified(id) && branch.Fortified(id) == !breached &&
+                                branch.TileCount(seat) == game.TileCount(seat) - conversions.Count(p => game.Board[p.x, p.y] == seat),
+                                "sacrificed reinforcement and subsequent wall conversions");
                         if (turn == 0)
                         {
                             Check(id == -1, "opening tactic must target the seed");
@@ -124,7 +200,16 @@ static class WorkerTests
                     {
                         var p = cells[t];
                         Check(action[t] == 1 + p.x + side * p.y, "padded action coordinate");
-                        Check((branch.PieceId[p.x, p.y] == turn + 1) == (move.Kind != 2), "placed or sacrificed shape");
+                        if (move.Kind == 2)
+                            Check(branch.Board[p.x, p.y] != seat, "sacrificed shape");
+                        else if (conversions.Contains(p))
+                            Check(branch.Board[p.x, p.y] == Plague.Black, "new wall tile converted");
+                        else
+                        {
+                            int id = branch.PieceId[p.x, p.y];
+                            Check(branch.Board[p.x, p.y] == seat && (id == turn + 1 || id > branch.TotalTurns) &&
+                                branch.PieceCells(id).Contains(p), "placed shape or surviving fragment");
+                        }
                     }
                     if (move.Kind == 0) build = j;
                     kinds |= 1 << move.Kind;
@@ -140,15 +225,16 @@ static class WorkerTests
                 Check(node.Choices[pick].Apply(game), "commit");
             }
             int sign = game.Map.Scores[0].CompareTo(game.Map.Scores[1]);
-            bool lost = plague && game.Map.Combined <= game.Map.PlagueScore;
+            bool lost = plague && game.Map.Scores.Max() <= game.Map.PlagueScore;
             Check(Values.Terminal(game) == (lost ? new Values(-1, -1) : new Values(sign, -sign)), "terminal returns");
+            if (lost && game.Map.Scores.Sum() > game.Map.PlagueScore) leaderLosses++;
             if (lost) losses++;
             else if (sign != 0) wins++;
         }
         Check(openingTactics == 6, "missing opening Plague attacks or shields");
-        Check(finalBuilds > 0 && penultimateTactics == 6, "missing build-only final turns or preceding tactics");
-        Check(blackTactics == 22 && broken > 0 && skips > 0 && bonus > 0, "missing black tactics, skips, or territory");
-        Check(smallerDraws > 0, "missing siege response in observations");
+        Check(leaderLosses > 0, "no Plague win below the sum of player scores");
+        Check(finalBuilds > 0 && penultimateTactics == 22, "missing build-only final turns or penultimate black pierce");
+        Check(blackTactics == 22 && broken > blackBreaks && blackBreaks > 0 && skips > 0 && bonus > 0, "missing black tactics, skips, or territory");
         Check(kinds == 31 && losses > 0 && wins > 0 && rescues > 0, "missing outcome, tactic or fallback coverage");
 
         // Drive the same observation / reply cycle as the mapped worker using
@@ -177,7 +263,7 @@ static class WorkerTests
             }
             Check(sum == 1 && reply[k + 12] >= 1, "search depth or normalized visit count");
         }
-        Console.WriteLine($"Worker self-test passed: {tested} choices, {rescues} rescues, {losses} Plague losses, 96 searches.");
+        Console.WriteLine($"Worker self-test passed: {tested} choices, {rescues} rescues, Plague wins {losses}, 96 searches.");
         return 0;
     }
 }

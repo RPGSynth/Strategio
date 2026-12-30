@@ -208,6 +208,7 @@
     layouts.set(canvas, {cols, rows, unit, left, top});
     const map = overlay?.map && state.territory;
     const growth = new Set(state.lastBlack), shields = new Set(state.shields);
+    const converted = new Set(state.lastConversions), broken = new Set(state.lastShieldBreaks);
     const recent = new Set(lastMove?.cells);
     const selected = new Set(overlay?.cells);
     c.setTransform(unit, 0, 0, unit, left, top);
@@ -226,8 +227,10 @@
         c.setTransform(unit, 0, 0, unit, left + x*unit, top + y*unit);
         if (tile === -2 || (!map && tile >= 0)) {
           jewel(c, tile, variant);
-          if (growth.has(i) || recent.has(i))
-            box(c, .055, .055, .89, .89, .1, null, tile === -2 ? "#bdcbd9" : ivory, .053);
+          if (growth.has(i) || recent.has(i) || broken.has(i)) {
+            const edge = converted.has(i) ? "#ff9d59" : broken.has(i) ? "#a3f1ff" : tile === -2 ? "#bdcbd9" : ivory;
+            box(c, .055, .055, .89, .89, .1, null, edge, .053);
+          }
           if (shields.has(ids[i])) shield(c);
         } else {
           box(c, .026, .026, .948, .948, .065, wells[map ? 2 : (x+y)%2], "#78a3c620", .02);

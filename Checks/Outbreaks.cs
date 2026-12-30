@@ -5,225 +5,148 @@ using Strategio;
 
 static partial class Tests
 {
-    static void DrawSizeBalance()
+    static void Schedule()
     {
-        int[] FourRoundSizes(bool plague) =>
-            new Match(new Rules { Width = 8, Height = 8, Players = 2, Rounds = 4, PlagueEnabled = plague }, 71)
-                .Bag.Select(piece => piece.Cells.Length).OrderBy(size => size).ToArray();
-        Check(FourRoundSizes(false).SequenceEqual(new[] { 1, 2, 4, 5 }), "Four-round Classic tray unchanged");
-        Check(FourRoundSizes(true).SequenceEqual(new[] { 1, 3, 3, 5 }), "Twelve player tiles and a three-tile outbreak in four rounds");
-
-        var rules = new Rules { Width = 10, Height = 10, Players = 2 };
-        var six = new Match(rules, 42);
-        var seven = new Match(new Rules { Width = 10, Height = 10, Players = 2, Rounds = 7 }, 42);
-        // Hold the board and redraw odds constant. The extra three in a
-        // six-round deal and the extra one in seven rounds must not skew size.
-        var a = new Plague(six.Bag, 42, rules);
-        var b = new Plague(seven.Bag, 42, rules);
-        Check(a.MeanSize == b.MeanSize && a.SiegeMeanSize == b.SiegeMeanSize,
-            "Partial final sets do not change the projected draw size");
-
-        var one = new Shape(new[] { Cell.zero });
-        var two = new Shape(new[] { Cell.zero, new Cell(1, 0) });
-        var line = new Shape(new[] { Cell.zero, new Cell(1, 0), new Cell(2, 0) });
-        var bend = new Shape(new[] { Cell.zero, new Cell(1, 0), new Cell(0, 1) });
-        var skew = new Plague(new[] { one, two, line, bend, bend }, 73, rules);
-        var sparse = new Plague(new[] { one, line, bend }, 73, rules);
-        var board = new int[10, 10];
-        for (int x = 0; x < 10; x++)
-            for (int y = 0; y < 10; y++) board[x, y] = -1;
-        board[5, 5] = Plague.Black;
-        int threes = 0, lines = 0, tiles = 0, sparseTiles = 0;
-        const int trials = 4096;
-        for (int turn = 1; turn <= trials; turn++)
+        foreach (int players in Enumerable.Range(2, 15))
         {
-            var draw = skew.Draw(board, turn, 1, 99, out _);
-            tiles += draw.Length;
-            if (draw.Length == 3)
+            var rules = new Rules { Width = 24, Height = 24, Players = players };
+            var m = new Match(rules, 42);
+            int budget = Plague.GrowthBudget(m.Setup);
+            int waits = 0;
+            while (!m.Finished)
             {
-                threes++;
-                var shape = new Shape(draw);
-                if (shape.Width == 3 || shape.Height == 3) lines++;
+                int expected = (int)Math.Ceiling((m.Turn + 1.0) * budget / m.TotalTurns);
+                waits += m.LastWaits;
+                Check(m.Map.Plagued == expected && m.ProjectedGrowth == budget - expected &&
+                    m.Map.Plagued + waits == m.Turn + 1, "Fixed growth slope through every turn");
+                Check(m.FinalRound ? Build(m) : m.Pass(), "Finish scheduled turns");
             }
-            int size = sparse.Draw(board, turn, 1, 99, out _).Length;
-            Check(size == 1 || size == 3, "Missing sizes cannot be drawn");
-            sparseTiles += size;
+            Check(m.Map.Plagued == budget && (waits == 0) == (players == 2),
+                "Only duels have a growth attempt on every player turn");
         }
-        Check(Math.Abs((double)tiles / trials - a.MeanSize) < .06 &&
-            Math.Abs((double)sparseTiles / trials - sparse.MeanSize) < .06,
-            "Open-board sizes match equal-size sampling, including a deck without dominoes");
-        Check(threes > 0 && Math.Abs((double)lines / threes - 1.0 / 3) < .06,
-            "Each original piece in the chosen size has equal odds, including duplicate shapes");
-        Check(sparse.Draw(board, 1, 1, 2, out _).Length == 1, "Size cap skips missing bins");
+
+        // The second slot at a large table is normally quiet. Only the
+        // removal of the final black tile overrides that schedule.
+        var table = new Match(new Rules { Width = 24, Height = 24, Players = 16 }, 9);
+        var idle = table.Fork();
+        Check(idle.Pass() && idle.LastWaits == 1 && idle.Map.Plagued == 1, "A waiting turn keeps the first seed");
+        var seed = table.LastBlack.Single();
+        Pick(table, 1);
+        Check(table.Siege(seed, Beside(table, seed)) && table.LastGrowth == Plague.Growth.Seed &&
+            table.Map.Plagued == 1 && table.LastWaits == 0 && table.ProjectedGrowth == idle.ProjectedGrowth,
+            "Wiping out the Plague forces a seed without resetting the schedule");
     }
 
-    static void GrowthScaling()
+    // The central tile of this L is the newest black square. Its
+    // two adjacent wall tiles are closer than every other boundary square.
+    static void Containment()
     {
-        // Same deck, area and total turns isolate the effect of the shorter side.
-        var opening = new Match(new Rules { Width = 20, Height = 20, Players = 2 }, 13);
-        var pool = opening.Tray(0).Concat(opening.Tray(1)).ToArray();
-        Plague Draws(int w, int h, int players = 2) =>
-            new Plague(pool, 13, new Rules { Width = w, Height = h, Players = players });
-        var narrow = Draws(10, 40);
-        var medium = Draws(16, 25);
-        var wide = Draws(20, 20);
-        Check(!narrow.SiegeRelief && narrow.MeanSize == narrow.SiegeMeanSize &&
-            narrow.MeanSize == Draws(40, 10).MeanSize, "No extra relief through ten squares across");
-        Check(narrow.MeanSize > medium.MeanSize && medium.MeanSize > wide.MeanSize &&
-            medium.SiegeMeanSize > wide.SiegeMeanSize && wide.SiegeMeanSize < wide.MeanSize,
-            "Wider boards reduce normal and post-siege draws");
-        Check(Draws(20, 20, 4).SiegeMeanSize > wide.SiegeMeanSize, "Less siege relief at larger tables");
-        Check(Math.Abs(opening.ProjectedGrowth - (opening.Remaining - 1) * wide.MeanSize) < 1e-9,
-            "Initial projection excludes the already visible outbreak");
-
-        // Every eligible shape fits on the open frontier of a single black tile.
-        var board = new int[20, 20];
-        for (int x = 0; x < 20; x++)
-            for (int y = 0; y < 20; y++) board[x, y] = -1;
-        board[10, 10] = Plague.Black;
-        const int trials = 8192;
-        foreach (bool siege in new[] { false, true })
-        {
-            double expected = siege ? wide.SiegeMeanSize : wide.MeanSize;
-            int total = 0;
-            for (int i = 1; i <= trials; i++)
+        var rules = new Rules { Width = 8, Height = 8, Players = 2 };
+        var board = new int[8,8];
+        var ids = new int[8,8];
+        var shields = new HashSet<int>();
+        for (int x = 0; x < 8; x++)
+            for (int y = 0; y < 8; y++)
             {
-                int size = wide.Draw(board, i + 1, 1, board.Length - 1, out _, siege).Length;
-                Check(size >= 1 && size <= 3, "The Plague draws a single shape of at most three squares");
-                total += size;
+                ids[x,y] = 1 + x + 8*y;
+                if (Math.Abs(x - 3) + Math.Abs(y - 3) <= 2) shields.Add(ids[x,y]);
             }
-            double measured = (double)total / trials;
-            Check(Math.Abs(measured - expected) < .07,
-                $"Open-board draw mean {measured:F3}, expected {expected:F3} (siege: {siege})");
-            Console.WriteLine($"20x20 {(siege ? "post-siege" : "normal")} draw: {measured:F3} tiles over {trials} samples, projected {expected:F3}.");
+        board[0,0] = -1;
+        board[2,3] = board[3,3] = board[3,4] = Plague.Black;
+        ids[2,3] = -1; ids[3,3] = -3; ids[3,4] = -2;
+        // A more distant wall has no shield. Proximity takes priority.
+        shields.Remove(ids[1,3]);
+        foreach (int seed in Enumerable.Range(0, 100))
+        {
+            var plague = new Plague(seed, rules);
+            Cell wall = plague.Draw(board, ids, shields, 4, 3, out var first).Single();
+            Check(first == Plague.Growth.BreakShield && (wall.Equals(new Cell(3,2)) || wall.Equals(new Cell(4,3))),
+                "Only a closest enclosing tile can be hit, even when shielded");
+            var branch = plague.Fork(seed + 777);
+            shields.Remove(ids[wall.x,wall.y]);
+            Cell second = branch.Draw(board, ids, shields, 5, 3, out var next).Single();
+            Check(second.Equals(wall) && next == Plague.Growth.Convert, "Second growth hits the same wall in a search branch");
+            board[1,3] = -1;
+            var open = plague.Draw(board, ids, shields, 5, 3, out var spread);
+            Check(open.Single().Equals(new Cell(1,3)) && spread == Plague.Growth.Spread,
+                "A reopened edge cancels a pending conversion");
+            board[1,3] = 0;
+            shields.Add(ids[wall.x,wall.y]);
         }
+
+        // A 16-seat match has attempts on slots 1, 4 and 7. A wait between
+        // the two hits must not make the game reroll an equally close tile.
+        var paced = new Plague(32, new Rules { Width = 24, Height = 24, Players = 16 });
+        var marked = paced.Draw(board, ids, shields, 4, 3, out var hit).Single();
+        Check(hit == Plague.Growth.BreakShield, "Shield absorbs the scheduled attempt");
+        shields.Remove(ids[marked.x, marked.y]);
+        for (int turn = 5; turn <= 6; turn++)
+            Check(paced.Draw(board, ids, shields, turn, 3, out var wait).Length == 0 &&
+                wait == Plague.Growth.Waiting && paced.PendingBreach?.Equals(marked) == true,
+                "Waiting preserves the broken shield target");
+        Check(paced.Fork(45).Draw(board, ids, shields, 7, 3, out var convert).Single().Equals(marked) &&
+            convert == Plague.Growth.Convert, "The next attempt converts the marked square");
+
+        // The W seals three tiles in the corner. Fortification consumes the
+        // small shape just before the breach. No scoring tile changes hands
+        // on the first hit, even if the second draw uses another RNG seed.
+        var protectedWall = new Match(rules, 69);
+        Check(protectedWall.Pass() && new SelfPlay.Choice(1, 1, 0, 0, 0).Apply(protectedWall) &&
+            protectedWall.Map.Plagued == 3 && protectedWall.Filled == 5, "Three black squares behind a W");
+        Check(new SelfPlay.Choice(2, 0, 3, 0, 2, 2, 0).Apply(protectedWall) &&
+            protectedWall.LastShieldBreaks.SequenceEqual(new[] { new Cell(1, 1) }) &&
+            protectedWall.LastBlack.Count == 0 && protectedWall.Filled == 5 && protectedWall.Map.Plagued == 3 &&
+            !protectedWall.Fortified(2) && protectedWall.PendingBreach.HasValue, "First hit spends the shield only");
+        var retry = protectedWall.Fork(127);
+        Check(retry.Pass() && retry.LastConversions.SequenceEqual(protectedWall.LastShieldBreaks) &&
+            retry.Map.Plagued == 4 && retry.Filled == 4 && !retry.PendingBreach.HasValue &&
+            protectedWall.Board[1, 1] == 1, "Second hit converts exactly the original tile");
+
+        // A single real placement seals the starting tile and is then cut
+        // in two. Removing one remnant must never erase the other or black.
+        var m = new Match(rules, 69);
+        m.Select(1); m.Rotate(false);
+        var original = m.Fork();
+        Check(m.Place(Cell.zero) && m.LastGrowth == Plague.Growth.Convert && m.LastConversions.Count == 1 &&
+            m.Map.Plagued == 2 && m.Filled == 4 && m.TileCount(0) == 4, "One converted square transfers ownership");
+        var converted = m.LastConversions[0];
+        var tip = converted + converted;
+        int small = m.PieceId[tip.x,tip.y], large = m.PieceId[1,1];
+        Check(small != large && m.SizeOf(small) == 1 && m.SizeOf(large) == 3 &&
+            m.PieceId[converted.x,converted.y] == -2, "A breach splits connected player fragments");
+        Check(original.Board[tip.x,tip.y] == -1 && original.Place(Cell.zero) && SamePosition(original,m),
+            "Forks convert independently");
+        Pick(m,1);
+        Check(m.Siege(tip,tip + converted) && m.TileCount(0) == 3 && m.SizeOf(large) == 3 &&
+            m.PieceId[converted.x,converted.y] == -2 && original.TileCount(0) == 4, "Only the targeted fragment is removed");
     }
-
-    static void SiegeResponses()
-    {
-        const int seed = 5;
-        var target = Cell.zero;
-        var neighbor = new Cell(1, 0);
-        // In a duel, the second builder also opens the second round. Reverse
-        // the roles to let that builder protect a domino before it is hit.
-        Match Prepare(int size = 2, int side = 20, bool shield = false, bool classic = false)
-        {
-            var m = new Match(new Rules { Width = side, Height = side, Players = 2, PlagueEnabled = !classic }, seed);
-            Pick(m, shield ? 1 : size);
-            if (m.Hand.Width > 1) m.Rotate(true);
-            Check(m.Place(target), "First siege fixture");
-            Pick(m, shield ? size : 1);
-            Check(m.Place(neighbor), "Adjacent siege fixture");
-            if (shield)
-            {
-                Pick(m, 1);
-                Check(m.Fortify(neighbor, Beside(m, neighbor)) && m.Fortified(2), "Shield the domino");
-            }
-            Pick(m, 5);
-            return m;
-        }
-
-        var m = Prepare();
-        var initial = new Match(m.Setup, seed);
-        var draws = new Plague(initial.Tray(0).Concat(initial.Tray(1)), seed, m.Setup);
-        // Recreate the frontier just before the response, independent of
-        // Match's choice of the normal or smaller draw distribution.
-        void CheckDraw(Match game, bool smaller)
-        {
-            var board = (int[,])game.Board.Clone();
-            foreach (var cell in game.LastBlack) board[cell.x, cell.y] = -1;
-            int black = game.Map.Plagued - game.LastBlack.Count;
-            for (int t = game.LastActionTurn + 1; t <= game.Turn + 1; t++)
-            {
-                var expected = draws.Draw(board, t, black, board.Length, out var mode, smaller);
-                var actual = game.LastBlack.Where(c => game.PieceId[c.x, c.y] == -t);
-                Check((t <= game.Turn || game.LastGrowth == mode) && actual.SequenceEqual(expected),
-                    $"Correct Plague response on turn {t} (smaller: {smaller})");
-                foreach (var cell in expected) board[cell.x, cell.y] = Plague.Black;
-                black += expected.Length;
-                // The next two slots after a qualifying attack get relief,
-                // even if an automatic skip consumes the second one.
-                smaller = smaller && t == game.LastActionTurn + 1 && game.LastPlaced != 0;
-            }
-        }
-
-        var pass = m.Fork();
-        Check(pass.Pass() && !pass.SmallerNextDraw, "Passing does not earn siege relief");
-        CheckDraw(pass, false);
-        var single = Prepare(size: 1);
-        Check(single.Siege(target, Beside(single, target)) && single.Filled == 6 && !single.SmallerNextDraw, "No relief for single tile");
-        CheckDraw(single, false);
-        var guarded = Prepare(shield: true);
-        var pierced = guarded.Fork();
-        Check(guarded.Siege(neighbor, Beside(guarded, neighbor)) && !guarded.Fortified(2) && guarded.Filled == 8 &&
-            !guarded.SmallerNextDraw, "Breaking a shield does not change Plague growth");
-        Check(pierced.Siege(neighbor, Beside(pierced, neighbor), pierce: true) && pierced.Filled == 6 &&
-            pierced.TileCount(1) == 0 && pierced.SkipCount(0) == 1, "Piercing the domino counts as an actual hit");
-        Check(pierced.LastSkipped.SequenceEqual(new[] { 0, 1 }),
-            "Both players pay their scheduled skips after the piercing attack");
-        CheckDraw(pierced, true);
-        CheckDraw(guarded, false);
-        var small = Prepare(side: 10);
-        Check(small.Siege(target, Beside(small, target)) && small.Filled == 6 && !small.SmallerNextDraw, "Small boards retain normal draws");
-        var classic = Prepare(classic: true);
-        Check(classic.Siege(target, Beside(classic, target)) && classic.Filled == 6 && !classic.SmallerNextDraw &&
-            classic.ProjectedGrowth == 0 && classic.Map.Plagued == 0 && classic.LastGrowth == Plague.Growth.None,
-            "Classic siege never triggers the Plague");
-
-        var large = initial.Fork();
-        Pick(large, 5);
-        var edge = large.Hand.Cells.OrderByDescending(p => p.x).First();
-        Check(large.Place(Cell.zero), "Five-tile target");
-        Pick(large, 1);
-        Check(large.Place(edge + new Cell(1, 0)), "Foothold beside the five-tile target");
-        Pick(large, 5);
-        Check(large.Siege(edge, Beside(large, edge)) && large.Filled == 6 && large.SmallerNextDraw, "Larger sieges also trigger relief");
-
-        double before = m.ProjectedGrowth;
-        var anchor = Beside(m, target);
-        var predicted = m.Fork();
-        Check(predicted.Siege(target, anchor) && !m.SmallerNextDraw && m.ProjectedGrowth == before,
-            "A simulated siege leaves live growth projections unchanged");
-        Check(m.Siege(target, anchor) && m.Filled == 6 && m.SmallerNextDraw, "Domino removal earns two smaller draws");
-        Check(SamePosition(m, predicted), "The first reduced draw matches the predicted outbreak");
-        CheckDraw(m, true);
-        double remaining = (m.Remaining - 2) * draws.MeanSize + draws.SiegeMeanSize;
-        Check(Math.Abs(m.ProjectedGrowth - remaining) < 1e-9, "Exactly one reduced response remains");
-        var branch = m.Fork();
-        Check(branch.SmallerNextDraw && branch.ProjectedGrowth == m.ProjectedGrowth, "Fork inherits siege relief");
-        Check(branch.Pass() && branch.SkipsNext(1) && !branch.SmallerNextDraw && m.SmallerNextDraw,
-            "Only the fork consumes relief while the skip is pending");
-        CheckDraw(branch, true);
-        Check(m.Pass() && !m.SmallerNextDraw && SamePosition(m, branch) &&
-            Math.Abs(m.ProjectedGrowth - (m.Remaining - 1) * draws.MeanSize) < 1e-9, "Relief expires after one following draw");
-        Check(m.Pass() && m.LastSkipped.SequenceEqual(new[] { 1 }) && !m.SmallerNextDraw, "No third reduced draw");
-        CheckDraw(m, false);
-    }
-
     static void PlagueTactics()
     {
         var m = new Match(new Rules { Width = 20, Height = 20, Players = 2 }, 9);
-        Check(m.Turn == 0 && m.LastBlack.Count == 3 && m.SizeOf(-1) == 3 && !m.Fortified(-1),
-            "Seed an unshielded black triomino");
+        Check(m.Turn == 0 && m.LastBlack.Count == 1 && m.SizeOf(-1) == 1 && !m.Fortified(-1),
+            "Seed a single unshielded black square");
         var target = m.LastBlack[0];
         var attack = m.Fork();
         Pick(attack, 3);
         var first = Beside(attack, target);
         var predicted = attack.Fork();
         Check(attack.Siege(target, first) && !attack.PieceId.Cast<int>().Contains(-1) && attack.TileCount(0) == 3 &&
-            attack.LastGrowth == Plague.Growth.Seed && attack.LastBlack.Count is >= 1 and <= 3 &&
+            attack.LastGrowth == Plague.Growth.Seed && attack.LastBlack.Count == 1 &&
             attack.LastBlack.All(c => attack.PieceId[c.x, c.y] == -2) && !attack.Fortified(-2) &&
-            attack.Map.Plagued == attack.LastBlack.Count, "After elimination the next slot receives an unshielded seed");
+            attack.Map.Plagued == attack.LastBlack.Count && attack.Turn == 1 && !attack.SkipsNext(0),
+            "Elimination costs no skip and the next slot receives an unshielded seed");
         var respawn = attack.LastBlack.ToArray();
         Check(predicted.PieceId.Cast<int>().SequenceEqual(m.PieceId.Cast<int>()) &&
             predicted.LastBlack.SequenceEqual(m.LastBlack) && predicted.Siege(target, first) && SamePosition(predicted, attack),
             "Independent attacks on the original black shape produce the same fresh seed");
         Pick(attack, 3);
         var next = respawn[0];
-        Check(attack.Siege(next, Beside(attack, next)) && attack.LastSkipped.SequenceEqual(new[] { 1, 0 }) &&
-            attack.SizeOf(-3) is >= 1 and <= 3 && !attack.Fortified(-3) &&
+        Check(attack.Siege(next, Beside(attack, next)) && attack.LastSkipped.Count == 0 &&
+            attack.Turn == 2 && attack.Seat == 1 && !attack.SkipsNext(1) && attack.LastGrowth == Plague.Growth.Seed &&
+            attack.SizeOf(-3) == 1 && !attack.Fortified(-3) &&
+            attack.Pass() && attack.LastGrowth == Plague.Growth.Spread &&
             attack.PieceCells(-4).Any(c => Cell.Sides.Any(d => attack.PieceCells(-3).Contains(c + d))),
-            "Elimination just before a skip reseeds during the skip, then spreads contiguously");
+            "Back-to-back attacks preserve the next seat, reseed once, then spread contiguously");
 
         Check(m.Pass() && m.LastGrowth == Plague.Growth.Spread, "Two adjacent black shapes");
         var other = m.LastBlack[0];
@@ -231,60 +154,70 @@ static partial class Tests
         var defense = m.Fork();
         Pick(defense, 1);
         var anchor = Beside(defense, target);
-        Check(!defense.Siege(target, anchor) && defense.Fortify(target, anchor) && defense.Fortified(-1),
-            "A single tile can reinforce a black triomino but cannot remove it");
-        Check(defense.Turn == 3 && defense.LastPlaced == 0 && defense.Filled == 0 && defense.LastSkipped.SequenceEqual(new[] { 1 }) &&
-            defense.PieceCells(-3).Count > 0 && defense.PieceCells(-4).Count > 0 &&
-            defense.LastBlack.SequenceEqual(defense.PieceCells(-3).Concat(defense.PieceCells(-4))),
-            "Both the skipped slot and the next playable turn start with growth");
+        Check(defense.Fork().Siege(target, anchor) && defense.Fortify(target, anchor) && defense.Fortified(-1),
+            "One tile can attack or reinforce a black singleton");
+        Check(defense.Turn == 2 && defense.LastPlaced == 0 && defense.Filled == 0 && defense.LastSkipped.Count == 0 &&
+            defense.Seat == 1 && !defense.SkipsNext(1) && defense.Bag.Count == m.Bag.Count - 1 &&
+            defense.PieceCells(-3).Count > 0 && defense.LastBlack.SequenceEqual(defense.PieceCells(-3)),
+            "Reinforcing black spends a shape, preserves the next turn and triggers just one draw");
         Check(!m.Fortified(-1) && m.Turn == 1 && m.PieceId.Cast<int>().SequenceEqual(original),
-            "The shield and both growth steps stay local to the fork");
+            "The shield and growth stay local to the fork");
         Pick(defense, 3);
         var counter = Beside(defense, target);
         var durable = defense.Fork();
-        Check(durable.Pass() && durable.Pass() && durable.Seat == 1 && durable.Fortified(-1) &&
+        Check(durable.Seat == 1 && durable.Fortified(-1) &&
             durable.Pass() && durable.Fortified(-1), "A black shield persists when its reinforcing player acts again");
         var direct = defense.Fork();
         Check(!defense.Fortify(target, counter) && defense.Siege(target, counter) && !defense.Fortified(-1) &&
-            defense.PieceCells(-1).All(p => defense.PieceId[p.x, p.y] == -1) && !defense.SmallerNextDraw,
-            "The black shield cannot stack and an ordinary siege breaks only the shield");
+            defense.PieceCells(-1).All(p => defense.PieceId[p.x, p.y] == -1) &&
+            defense.Turn == 3 && !defense.SkipsNext(1) && defense.TileCount(1) == 3,
+            "The black shield cannot stack and breaking it costs no skip");
         Check(direct.Fortified(-1) && direct.PieceCells(-1).All(p => direct.PieceId[p.x, p.y] == -1),
             "The independent piercing branch retains the shield and original black target");
         Check(direct.Siege(target, counter, pierce: true) && !direct.Fortified(-1) && !direct.PieceId.Cast<int>().Contains(-1) &&
-            direct.SkipCount(0) == 1 && !direct.SmallerNextDraw, "Piercing a black piece costs two skips and gives no growth discount");
+            direct.Turn == 3 && direct.TileCount(1) == 3 && !direct.SkipsNext(1),
+            "Piercing a black piece costs no skips and gives no growth discount");
 
         Check(m.Pass() && m.LastGrowth == Plague.Growth.Spread, "Advance to the next round");
         Pick(m, 3);
-        Check(m.Siege(target, Beside(m, target)) && !m.SmallerNextDraw && m.SkipsNext(1) &&
+        Check(m.Siege(target, Beside(m, target)) && !m.SkipsNext(1) &&
             m.PieceCells(-2).All(p => m.PieceId[p.x, p.y] == -2) && !m.PieceId.Cast<int>().Contains(-1),
             "Remove just the targeted black shape without a siege growth discount");
         Pick(m, 1);
         var prior = m.Fork();
         var guard = Beside(m, other);
-        Check(m.Fortify(other, guard) && m.Fortified(-2) && m.LastSkipped.SequenceEqual(new[] { 0, 1 }) &&
-            m.Turn == 6 && m.LastActionTurn == 4 && m.LastPlaced == 0 && !m.SkipsNext(0) && !m.SkipsNext(1) &&
+        Check(m.Fortify(other, guard) && m.Fortified(-2) && m.LastSkipped.Count == 0 &&
+            m.Turn == 4 && m.LastActionTurn == 4 && m.LastPlaced == 0 && !m.SkipsNext(0) && !m.SkipsNext(1) &&
             m.Tray(0).Count == m.Setup.Deal - 2 && m.Tray(1).Count == m.Setup.Deal - 2,
-            "Consecutive skips use the scheduled order and neither takes another shape");
-        Check(Enumerable.Range(5, 3).All(t => m.SizeOf(-t) is >= 1 and <= 3) &&
-            m.LastBlack.SequenceEqual(Enumerable.Range(5, 3).SelectMany(t => m.PieceCells(-t))),
-            "One capped outbreak per slot, including both skipped seats");
-        Check(prior.Turn == 3 && !prior.SkipsNext(0) && prior.SkipsNext(1) && !prior.Fortified(-2) &&
+            "Consecutive black tactics preserve both players' future turns");
+        Check(m.SizeOf(-5) == 1 && m.LastBlack.SequenceEqual(m.PieceCells(-5)),
+            "One capped outbreak after a black fortification");
+        Check(prior.Turn == 3 && !prior.SkipsNext(0) && !prior.SkipsNext(1) && !prior.Fortified(-2) &&
             prior.Fortify(other, guard) && SamePosition(m, prior),
-            "Independent fortification consumes the same pending skips and produces the same three outbreaks");
+            "Independent fortification produces the same next outbreak");
 
         var guards = new Match(new Rules { Width = 20, Height = 20, Players = 2, Rounds = 4 }, 9);
-        foreach (int cost in new[] { 1, 1, 3, 3, 3 })
+        foreach (int cost in new[] { 1, 1, 3, 3 })
         {
             Pick(guards, cost);
             Check(guards.Pass(), "Keep a five-tile shape for the final round");
         }
         var black = guards.LastBlack[0];
         Pick(guards, 3);
-        Check(guards.Fortify(black, Beside(guards, black)) && guards.LastSkipped.SequenceEqual(new[] { 1 }) &&
-            guards.FinalRound && guards.Seat == 0, "A penultimate Plague reinforcement skips its owner's final turn");
+        Check(guards.Fortify(black, Beside(guards, black)) && guards.Turn == 5 && !guards.SkipsNext(0),
+            "A penultimate Plague reinforcement preserves its owner's final turn");
+        Pick(guards, 3);
+        var pierce = guards.Fork();
+        Check(!pierce.CanPierce && pierce.CanPierceTarget(black) && pierce.Siege(black, Beside(pierce, black), pierce: true) &&
+            pierce.FinalRound && pierce.Seat == 1 && pierce.Turn == 6 && !pierce.SkipsNext(1) &&
+            !pierce.Fortified(-5) && !pierce.PieceId.Cast<int>().Contains(-5) && pierce.TileCount(1) == 3,
+            "With only one turn left a player may still pierce a black shield without losing that turn");
+        Check(guards.Pass() && guards.FinalRound && guards.Seat == 1 && !guards.CanPierceTarget(black),
+            "A black shield cannot be pierced in the build-only final round");
         CheckFinalTarget(guards, black);
         CheckFinalTarget(guards, guards.LastBlack.Last());
-        Check(Build(guards) && guards.Finished && guards.Fortified(-6), "Final builds leave the black shield intact");
+        Check(Build(guards) && Build(guards) && guards.Finished && guards.Fortified(-5),
+            "Both players get their final builds and leave the black shield intact");
 
         // AB BA AB BA. Azure's attack on slot 5 forfeits slot 8, so the
         // final outbreak must happen after Crimson's last placement on 7.
@@ -307,9 +240,8 @@ static partial class Tests
 
     static void Outbreaks()
     {
-        DrawSizeBalance();
-        GrowthScaling();
-        SiegeResponses();
+        Schedule();
+        Containment();
         PlagueTactics();
         const int black = Plague.Black;
         var grid = new int[8, 8];
@@ -329,44 +261,32 @@ static partial class Tests
         grid[3, 3] = black; grid[3, 4] = 0;
 
         var rules = new Rules { Width = 8, Height = 8, Players = 2 };
-        // These final positions would be victories for the players if the
-        // engine compared them against the number of black tiles alone.
-        foreach (var (seed, team, plague, tiles) in new[] { (13, 15.5m, 15.5m, 14), (194, 18.5m, 20.5m, 16) })
+        // All of these tables beat the Plague when pooled. Check the exact
+        // leader, including a tie decided by the Plague's half of a pocket.
+        foreach (var (players, seed, top, plague, winnerCount) in new[]
         {
-            var match = new Match(rules, seed);
+            (2, 122, 10m, 16m, 0), (2, 27, 13m, 13m, 0), (2, 19, 12.5m, 8m, 2),
+            (2, 12, 13.5m, 8.5m, 1), (4, 100, 13.5m, 13.5m, 0), (4, 1, 14.5m, 13m, 1)
+        })
+        {
+            var match = new Match(new Rules { Width = 8, Height = 8, Players = players }, seed);
             while (!match.Finished)
-                Check(match.Turn < 3 ? match.Pass() : Build(match, seed + 3 * match.Turn), "Territory victory setup");
-            Check(match.Map.Combined > match.Map.Plagued * Unit && match.PlagueWins && match.Winners.Length == 0,
-                "The Plague wins on its full score including territory");
-            Check(match.Map.Combined == team * Unit && match.Map.PlagueScore == plague * Unit && match.Map.Plagued == tiles,
-                "Exact tie and fractional lead both defeat the players");
+                Check(Build(match, seed + 3 * match.Turn), "Territory victory setup");
+            Check(match.Map.Combined > match.Map.PlagueScore && match.Map.TopScore == top * Unit &&
+                match.Map.PlagueScore == plague * Unit && (seed != 100 || match.Map.Plagued == 13),
+                "Leader and Plague scores include exact fractional territory");
+            Check(match.PlagueWins == (winnerCount == 0) && match.Winners.Length == winnerCount &&
+                match.Winners.All(i => match.Map.Scores[i] == top * Unit),
+                "Only individual leaders strictly ahead of the Plague win");
         }
-        var singleton = new Shape(new[] { Cell.zero });
-        var cleared = new Cell(3, 3);
-        grid[3, 3] = -1;
-        var reseed = new Plague(new[] { singleton }, 24, rules);
-        var fresh = reseed.Draw(grid, 4, 0, 5, out var seeded);
-        Check(seeded == Plague.Growth.Seed && fresh.Length == 1 && !fresh[0].Equals(cleared) &&
-            grid[fresh[0].x, fresh[0].y] == -1, "After a wipeout a fresh seed can land outside the old enclosure");
-        grid[3, 3] = black;
-        for (int seed = 0; seed < 1000; seed++)
-        {
-            var p = new Plague(new[] { singleton }, seed, rules);
-            var draw = p.Draw(grid, 2, 1, 5, out var mode);
-            Check(mode == Plague.Growth.Contained && draw.Length == 0,
-                "A sealed Plague cannot jump to open squares outside its enclosure");
-        }
-        grid[3, 4] = -1;
-        var released = new Plague(new[] { singleton }, 2, rules);
-        Check(released.Draw(grid, 3, 1, 5, out var resumed).SequenceEqual(new[] { new Cell(3, 4) }) &&
-            resumed == Plague.Growth.Spread, "Opening a wall lets growth resume at the only adjacent vacancy");
         var game = new Match(rules, 123);
         Check(!game.PlayersWin && !game.PlagueWins && game.Winners.Length == 0, "No premature winner");
         var seedCells = game.LastBlack.ToArray();
         Check(game.Turn == 0 && game.LastGrowth == Plague.Growth.Seed && seedCells.Length > 0 &&
             seedCells.All(c => game.PieceId[c.x, c.y] == -1), "The first player sees outbreak one");
         var passed = game.Fork();
-        Check(passed.Pass() && passed.LastGrowth == Plague.Growth.Spread, "Passing advances to the next outbreak");
+        Check(passed.Pass() && passed.LastGrowth == Plague.Growth.Spread,
+            "Passing advances the schedule");
         var second = passed.LastBlack.ToArray();
         Check(game.Turn == 0 && game.Map.Plagued == seedCells.Length && game.LastBlack.SequenceEqual(seedCells),
             "Simulating a pass preserves the opening seed");
@@ -375,7 +295,9 @@ static partial class Tests
         Pick(game, 1);
         Check(!game.Siege(target, target) && !game.Fortify(target, target) && !game.Place(target) && game.Turn == 1 &&
             game.Map.Plagued == seedCells.Length + second.Length, "Illegal targeting cannot trigger growth");
-        Check(game.Scout() && game.Map.Plagued > seedCells.Length + second.Length, "Scouting advances to the next outbreak");
+        Check(game.Scout() && game.Map.Plagued == seedCells.Length + second.Length + game.LastBlack.Count &&
+            game.LastGrowth == Plague.Growth.Spread,
+            "Scouting advances the schedule exactly once");
         int scouted = game.Map.Plagued;
         game.EndScout();
         Check(game.Map.Plagued == scouted && game.Turn == 2 && game.CanAct, "Closing scout does not spread");
@@ -400,33 +322,22 @@ static partial class Tests
         }
         Check(reclaimed, "Exercised siege overlap");
 
-        int Mask(Shape shape) => shape.Cells.Sum(p => 1 << (5 * p.y + p.x));
         int wins = 0, equal = 0, defeats = 0;
         for (int seed = 0; seed < 200; seed++)
         {
             var m = new Match(rules, seed);
-            var deck = new HashSet<int>();
-            foreach (var piece in m.Bag)
-            {
-                Shape shape = piece;
-                for (int i = 0; i < 4; i++)
-                {
-                    deck.Add(Mask(shape));
-                    deck.Add(Mask(shape.Flip()));
-                    shape = shape.Rotate(true);
-                }
-            }
             var infected = new HashSet<Cell>();
             while (!m.Finished)
             {
                 int turn = m.Turn;
                 var growth = m.LastBlack;
-                Check(growth.Count == 0 ? m.LastGrowth == Plague.Growth.Contained :
-                    growth.Count <= 3 && deck.Contains(Mask(new Shape(growth))), "Entire eligible shape drawn from deck");
+                Check(growth.Count == 1, "One black square per duel slot");
                 bool touches = growth.Any(p => Cell.Sides.Any(side => infected.Contains(p + side)));
                 Check(turn == 0 ? m.LastGrowth == Plague.Growth.Seed :
-                    growth.Count == 0 || touches && m.LastGrowth == Plague.Growth.Spread,
-                    "Every non-opening outbreak is contiguous with surviving black pieces");
+                    touches && m.LastGrowth is Plague.Growth.Spread or Plague.Growth.Convert,
+                    "Both conversion and spread stay adjacent to existing black squares");
+                Check(m.LastConversions.Count == (m.LastGrowth == Plague.Growth.Convert ? 1 : 0) &&
+                    m.LastShieldBreaks.Count == 0, "Conversion reports the square taken");
                 foreach (var cell in growth) Check(infected.Add(cell) && m.PieceId[cell.x, cell.y] == -(turn + 1),
                     "Every outbreak receives a distinct piece ID without overlap");
                 Check(infected.Count == m.Map.Plagued && infected.All(p => m.Board[p.x, p.y] == black &&
@@ -436,10 +347,10 @@ static partial class Tests
             }
             Check(m.LastGrowth == Plague.Growth.None && m.LastBlack.Count == 0 && m.Map.Plagued == infected.Count &&
                 m.ProjectedGrowth == 0, "No additional outbreak after the last scheduled turn");
-            long difference = m.Map.Combined - m.Map.PlagueScore;
-            Check(m.PlayersWin == (difference > 0) && m.PlagueWins == (difference <= 0), "Plague wins equal totals after the last action");
+            long difference = m.Map.Scores.Max() - m.Map.PlagueScore;
+            Check(m.PlayersWin == (difference > 0) && m.PlagueWins == (difference <= 0), "Plague beats a tied leader after the last action");
             var winners = Enumerable.Range(0, 2).Where(i => difference > 0 && m.Map.Scores[i] == m.Map.Scores.Max());
-            Check(m.Winners.OrderBy(i => i).SequenceEqual(winners), "Collective survival before individual victory");
+            Check(m.Winners.OrderBy(i => i).SequenceEqual(winners), "Winners must individually beat the Plague");
             if (m.PlagueWins) defeats++;
             if (m.PlayersWin) wins++;
             if (difference == 0) equal++;
@@ -457,6 +368,6 @@ static partial class Tests
                 Check(m.Filled + m.Map.Plagued + outstanding + Math.Max(0, m.Remaining - 1) <= m.Board.Length, "Space for future actions");
             }
         }
-        Console.WriteLine($"Minimum-board outcomes in 200 matches: {wins} human victories, {defeats} Plague victories including {equal} on equal totals.");
+        Console.WriteLine($"Minimum-board outcomes in 200 matches: {wins} player victories, {defeats} Plague victories including {equal} on ties with the leader.");
     }
 }

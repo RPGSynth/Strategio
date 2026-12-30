@@ -70,19 +70,15 @@ sealed class Node
         if (!training) return;
         int seat = State.Seat;
         float a = prediction[k + seat], b = prediction[k + 1 - seat];
-        float team = (float)(State.Map.Combined - State.Map.PlagueScore) / Territory.Unit;
-        float margin = (float)(State.Map.Scores[0] - State.Map.Scores[1]) / Territory.Unit;
-        for (int i = 0; i < 2; i++)
-        {
-            int material = State.PlayableTiles(i);
-            margin += (1 - 2 * i) * material;
-            team += material;
-        }
-        float hint = MathF.Tanh(margin / 4f);
-        // Current points + unspent material, allowing for continuing growth.
+        // Project both scores independently. A seat with more playable
+        // material can overtake the current leader before the final count.
+        float score0 = (float)State.Map.Scores[0] / Territory.Unit + State.PlayableTiles(0);
+        float score1 = (float)State.Map.Scores[1] / Territory.Unit + State.PlayableTiles(1);
+        float hint = MathF.Tanh((score0 - score1) / 4f);
+        float plague = (float)State.Map.PlagueScore / Territory.Unit + (float)State.ProjectedGrowth;
         // This is a leaf heuristic only. Final labels come from Match.
         float risk = State.Map.Plagued > 0 ?
-            .5f * (1 - MathF.Tanh((team - (float)State.ProjectedGrowth) / MathF.Sqrt(4 + 2 * State.Remaining))) : 0;
+            .5f * (1 - MathF.Tanh((MathF.Max(score0, score1) - plague) / MathF.Sqrt(4 + 2 * State.Remaining))) : 0;
         float difference = hint * (1 - risk);
         initial = new(.68f * a + .32f * (difference - risk), .68f * b + .32f * (-difference - risk));
     }

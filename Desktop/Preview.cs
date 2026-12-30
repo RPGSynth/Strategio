@@ -71,7 +71,7 @@ namespace Strategio
             {
                 int turn = duel.Turn;
                 int actor = duel.Seat;
-                int skips = pierce ? 2 : 1;
+                bool penultimate = duel.Round == duel.Setup.Deal - 1;
                 bool choice = !shield && duel.Fortified(opening);
                 int before = duel.Filled;
                 Render("", shield ? "G" : "X");
@@ -87,22 +87,18 @@ namespace Strategio
                             if (duel.Turn != turn) throw new InvalidOperationException("Picking a target spent a turn.");
                             var pivot = anchor + duel.Footprint.Pivot;
                             int cost = duel.Footprint.Cells.Length;
-                            if (duel.CanPierce)
+                            if (!penultimate)
                                 Render(shield ? "Reinforce" : choice ? "TargetShield" : "AttackSeed", "", X(pivot.x), Y(pivot.y));
                             Render("", "", X(pivot.x), Y(pivot.y), true);
                             if (duel.Turn != turn || duel.Filled != before || duel.Fortified(opening) != choice)
                                 throw new InvalidOperationException("A tactic preview changed the board.");
                             if (choice)
                             {
-                                Render(duel.CanPierce ? "ShieldAttack" : "PenultimateShield");
+                                Render(penultimate ? "PenultimateShield" : "ShieldAttack");
                                 Render("", "Enter");
                                 if (duel.Turn != turn) throw new InvalidOperationException("A shield attack requires an explicit choice.");
-                                if (!duel.CanPierce)
-                                {
-                                    Render("", "", 1384, 620, true);
-                                    Render("", "Enter");
-                                    if (duel.Turn != turn) throw new InvalidOperationException("Insufficient turns for a direct attack.");
-                                }
+                                if (!duel.CanPierceTarget(target))
+                                    throw new InvalidOperationException("Piercing the Plague needs no future turns.");
                                 Render("", "Escape");
                                 if (duel.Turn != turn || !duel.Fortified(opening))
                                     throw new InvalidOperationException("Cancelling a shield attack changed the board.");
@@ -112,8 +108,8 @@ namespace Strategio
                                     throw new InvalidOperationException("Choosing an attack must wait for confirmation.");
                             }
                             Render("", "", 1384, 755, true);
-                            if (duel.LastActionTurn != turn + 1 || duel.SkipCount(actor) != skips ||
-                                duel.Filled != before + (shield ? 0 : cost) ||
+                            if (duel.Turn != turn + 1 || duel.SkipCount(actor) != 0 ||
+                                duel.Filled != before + (shield ? 0 : cost) - duel.LastConversions.Count ||
                                 duel.Fortified(opening) != shield)
                                 throw new InvalidOperationException("Black target, shield or turn cost mismatch.");
                             return;
@@ -140,7 +136,7 @@ namespace Strategio
             if (duel.PieceId[target.x, target.y] == opening) throw new InvalidOperationException("Direct attack left its target.");
             Render("Pierced");
 
-            // Both the shield and the attack cost a final-round turn.
+            // Both players keep their final build, even after a direct attack.
             StartTactics(4);
             while (duel.Round < duel.Setup.Deal - 1)
             {
@@ -148,20 +144,23 @@ namespace Strategio
                 Render("", "P");
                 Render("", "Enter");
             }
-            target = duel.LastBlack[0];
+            // Negative piece IDs decrease with turn number, so the lowest
+            // live ID is the newest even when there was no recent growth.
+            int newest = 0;
+            foreach (int id in duel.PieceId) newest = Math.Min(newest, id);
+            if (newest == 0) throw new InvalidOperationException("No Plague piece available to shield.");
+            target = duel.PieceCells(newest)[0];
             opening = duel.PieceId[target.x, target.y];
-            int defender = duel.Seat;
             PlayTactic(true);
-            int attacker = duel.Seat;
-            PlayTactic(false);
-            if (duel.PieceId[target.x, target.y] != opening) throw new InvalidOperationException("Shield break removed its target.");
+            PlayTactic(false, true);
+            if (duel.PieceId[target.x, target.y] == opening) throw new InvalidOperationException("Penultimate pierce failed.");
             while (!duel.FinalRound) { Render("", "P"); Render("", "Enter"); }
             Render("BuildOnly", "G");
             int builds = 0;
             while (!duel.Finished)
             {
-                if (duel.Seat == defender || duel.Seat == attacker || duel.CanUseTactics)
-                    throw new InvalidOperationException("Final round allowed a skipped player or tactics.");
+                if (duel.CanUseTactics)
+                    throw new InvalidOperationException("Final round allowed tactics.");
                 foreach (int x in new[] { 1299, 1469 })
                 {
                     Render("", "", x, 755, true);
@@ -170,8 +169,8 @@ namespace Strategio
                 BuildNext(0);
                 builds++;
             }
-            if (builds != duel.Setup.Players - 2)
-                throw new InvalidOperationException("Expected two final-round skips.");
+            if (builds != duel.Setup.Players)
+                throw new InvalidOperationException("Plague tactics must leave all final builds available.");
 
             app = new Table(r.Canvas) { Seed = 1 };
             Render("", "", 215, 420, true); Render("", "", 0, 0, false, "64"); Render("", "Tab");
@@ -183,9 +182,14 @@ namespace Strategio
             Render("", "Escape");
             Render("", "Enter");
             Render("Wide");
-            app = new Table(r.Canvas) { Seed = 3 };
-            app.Options.Width = 8; app.Options.Height = 8; app.Options.Players = 2;
-            Render("", "Enter");
+            void StartDuel(int seed)
+            {
+                app = new Table(r.Canvas) { Seed = seed };
+                app.Options.Width = app.Options.Height = 8;
+                app.Options.Players = 2;
+                Render("", "Enter");
+            }
+            StartDuel(3);
             Render("Duel");
             Render("Pass", "P");
             while (!app.Game.FinalRound)
@@ -222,32 +226,70 @@ namespace Strategio
             BuildNext(0);
             if (app.Game.Map.Plagued != lastBlack || app.Game.LastBlack.Count != 0)
                 throw new InvalidOperationException("Unexpected growth after the last move.");
-            Render("Result");
-            if (!app.Game.PlagueWins) throw new InvalidOperationException("Missing Plague victory.");
-            bool tie = false, win = false;
-            for (int seed = 0; seed < 100 && !(tie && win); seed++)
+            bool loss = false, tie = false, win = false;
+            void CheckResult()
             {
-                app = new Table(r.Canvas) { Seed = seed };
-                app.Options.Width = app.Options.Height = 8;
-                app.Options.Players = 2;
-                Render("", "Enter");
-                // Four early passes let the three-tile Plague draw level with
-                // builders on this short board, exercising the exact tie rule.
-                if (win) for (int i = 0; i < 4; i++) { Render("", "P"); Render("", "Enter"); }
-                while (!app.Game.Finished) BuildNext(seed + app.Game.Turn * 3);
-                if (!tie && app.Game.Map.Combined == app.Game.Map.PlagueScore)
+                var game = app.Game;
+                var map = game.Map;
+                if (!game.Finished || game.PlagueWins != (map.PlagueScore >= map.TopScore))
+                    throw new InvalidOperationException("The Plague must beat or tie the top player.");
+                if (!loss && map.PlagueScore > map.TopScore) { Render("Result"); loss = true; }
+                if (!win && map.PlagueScore < map.TopScore) { Render("Victory"); win = true; }
+                // A tie with a nonzero runner-up distinguishes individual
+                // scoring from a comparison against the combined scores.
+                if (!tie && map.TopScore == map.PlagueScore && map.Combined > map.TopScore)
                 {
-                    if (!app.Game.PlagueWins) throw new InvalidOperationException("The Plague must win ties.");
                     Render("Equal");
                     tie = true;
                 }
-                if (!win && app.Game.PlayersWin)
-                {
-                    Render("Victory");
-                    win = true;
-                }
             }
-            if (!tie || !win) throw new InvalidOperationException("Missing result examples.");
+            CheckResult();
+            for (int seed = 0; seed < 128 && !(loss && tie && win); seed++)
+            {
+                StartDuel(seed);
+                // Vary early passes to reach a range of scores at any draw pace.
+                for (int i = 0; i < 2 * (seed % 4); i++) { Render("", "P"); Render("", "Enter"); }
+                while (!app.Game.Finished) BuildNext(seed + app.Game.Turn * 3);
+                CheckResult();
+            }
+            if (!loss || !tie || !win) throw new InvalidOperationException("Missing result examples.");
+
+            // The opening is in the top-left corner. Rotate the first shape to
+            // close both open edges and force a conversion on the next turn.
+            StartDuel(2);
+            Render("", "1");
+            Render("", "E");
+            Render("", "E");
+            int placed = app.Game.Footprint.Cells.Length;
+            BuildNext(0);
+            if (app.Game.LastGrowth != Plague.Growth.Convert || app.Game.LastConversions.Count != 1 ||
+                app.Game.LastBlack.Count != 1 || app.Game.Map.Plagued != 2 || app.Game.Filled != placed - 1)
+                throw new InvalidOperationException("The Plague must convert exactly one player tile.");
+            var cell = app.Game.LastConversions[0];
+            if (cell.x + cell.y != 1 || !cell.Equals(app.Game.LastBlack[0]) ||
+                app.Game.Board[0, 0] != Plague.Black || app.Game.Board[cell.x, cell.y] != Plague.Black)
+                throw new InvalidOperationException("Conversion must share an edge with the Plague.");
+            Render("Conversion", "", X(cell.x), Y(cell.y));
+
+            // Build a five-tile wall in the corner, then shield it before
+            // the Plague runs out of empty neighbours.
+            StartDuel(69);
+            Render("", "P"); Render("", "Enter");
+            Render("", "2"); Render("", "E");
+            BuildNext(0);
+            Render("", "3"); Render("", "G");
+            Render("", "", X(1), Y(1), true);
+            Render("", "", X(3), Y(0), true);
+            Render("", "Enter");
+            if (app.Game.LastGrowth != Plague.Growth.BreakShield || app.Game.LastShieldBreaks.Count != 1 ||
+                app.Game.LastBlack.Count != 0 || app.Game.Map.Plagued != 3 || app.Game.Filled != 5)
+                throw new InvalidOperationException("A shield must absorb the first conversion attempt.");
+            var hit = app.Game.LastShieldBreaks[0];
+            Render("ShieldLost", "", X(hit.x), Y(hit.y));
+            Render("", "P"); Render("", "Enter");
+            if (app.Game.LastConversions.Count != 1 || !app.Game.LastConversions[0].Equals(hit))
+                throw new InvalidOperationException("A sealed Plague must follow up on the same square.");
+            Render("FollowUp", "", X(hit.x), Y(hit.y));
             app = new Table(r.Canvas) { Seed = 3 };
             Render("", "", 432, 271, true);
             Render("Classic");

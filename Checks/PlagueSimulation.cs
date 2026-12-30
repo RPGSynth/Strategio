@@ -37,16 +37,16 @@ static class PlagueSimulation
     static void Simulate(Rules config, int samples, int tactics, bool holdout)
     {
         int w = config.Width, h = config.Height, n = config.Players;
-        var scores = new (int wins, int black, double plague, double people, int stalls, int rescues)[samples];
+        var scores = new (int wins, int black, double plague, double leader, int conversions, int rescues)[samples];
         Parallel.For(0, samples, new ParallelOptions { MaxDegreeOfParallelism = 6 }, i =>
         {
             int seed = i + (holdout ? 50000 : 0);
             var m = new Match(config, seed);
             var rng = new Random(115 + seed * 79);
-            int stalled = 0, rescued = 0;
+            int converted = 0, rescued = 0;
             while (!m.Finished)
             {
-                if (m.LastGrowth == Plague.Growth.Contained) stalled++;
+                if (m.LastGrowth == Plague.Growth.Convert) converted++;
                 if (tactics > 0 && m.CanPass && rng.Next(tactics) == 0) m.Pass();
                 else
                 {
@@ -62,8 +62,8 @@ static class PlagueSimulation
                 }
             }
             scores[i] = (m.PlagueWins ? 1 : 0, m.Map.Plagued, (double)m.Map.PlagueScore / Territory.Unit,
-                (double)m.Map.Combined / Territory.Unit, stalled, rescued);
+                (double)m.Map.TopScore / Territory.Unit, converted, rescued);
         });
-        Console.WriteLine($"{w}x{h} {n}p {config.Deal}r {samples} matches {(tactics == 0 ? "build" : "mixed")} Plague wins {scores.Average(s => s.wins):P2} black tiles {scores.Average(s => s.black):F1} Plague points {scores.Average(s => s.plague):F1} humans {scores.Average(s => s.people):F1} stalls {scores.Average(s => s.stalls):F1} rescues {scores.Average(s => s.rescues):F1}");
+        Console.WriteLine($"{w}x{h} {n}p {config.Deal}r {samples} matches {(tactics == 0 ? "build" : "mixed")} Plague wins {scores.Average(s => s.wins):P2} black tiles {scores.Average(s => s.black):F1} Plague points {scores.Average(s => s.plague):F1} leader {scores.Average(s => s.leader):F1} conversions {scores.Average(s => s.conversions):F1} rescues {scores.Average(s => s.rescues):F1}");
     }
 }

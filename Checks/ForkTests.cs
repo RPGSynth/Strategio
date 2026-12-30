@@ -15,7 +15,8 @@ static partial class Tests
         a.PieceId.Cast<int>().Distinct().All(id => id == 0 || a.Fortified(id) == b.Fortified(id)) &&
         a.LastBlack.SequenceEqual(b.LastBlack) && a.Map.Scores.SequenceEqual(b.Map.Scores) &&
         a.Map.Plagued == b.Map.Plagued && a.Map.PlagueScore == b.Map.PlagueScore &&
-        a.SmallerNextDraw == b.SmallerNextDraw && a.ProjectedGrowth == b.ProjectedGrowth &&
+        a.LastConversions.SequenceEqual(b.LastConversions) && a.LastShieldBreaks.SequenceEqual(b.LastShieldBreaks) &&
+        a.ProjectedGrowth == b.ProjectedGrowth && Nullable.Equals(a.PendingBreach, b.PendingBreach) &&
         a.LastSkipped.SequenceEqual(b.LastSkipped) && a.LastActionTurn == b.LastActionTurn &&
         a.LastActor == b.LastActor && a.LastPlaced == b.LastPlaced &&
         Enumerable.Range(0, a.Setup.Players).All(s => a.SkipCount(s) == b.SkipCount(s) &&

@@ -166,7 +166,7 @@ body.busy .gold{opacity:.6}
 .playback button { padding:0 6px; font-size:16px; font-variant-numeric:tabular-nums }
 .playback svg { fill:currentColor }
 .views { margin:8px 0 0; gap:4px }
-#combined { text-align:right; font-variant-numeric:tabular-nums }
+#comparison { text-align:right; font-variant-numeric:tabular-nums }
 .timeline { background:#273e55; height:5px; margin:4px 0 15px; border-radius:4px; overflow:hidden }
 #progress { height:100%; transition:width .25s ease; background:var(--gold) }
 .watching #board { cursor:default }
