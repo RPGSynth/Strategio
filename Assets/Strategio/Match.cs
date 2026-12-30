@@ -54,15 +54,60 @@ namespace Strategio
         public readonly int Width, Height;
         public Shape(IEnumerable<Cell> cells)
         {
-            var points = cells.ToArray();
-            int x = points.Min(p => p.x), y = points.Min(p => p.y);
-            Cells = points.Select(p => new Cell(p.x - x, p.y - y)).ToArray();
-            Width = 1 + Cells.Max(p => p.x);
-            Height = 1 + Cells.Max(p => p.y);
+            Cells = cells.ToArray();
+            if (Cells.Length == 0) throw new InvalidOperationException("A shape needs at least one tile.");
+            int x = Cells[0].x, y = Cells[0].y, right = x, bottom = y;
+            foreach (var p in Cells)
+            {
+                x = Math.Min(x, p.x); y = Math.Min(y, p.y);
+                right = Math.Max(right, p.x); bottom = Math.Max(bottom, p.y);
+            }
+            if (x != 0 || y != 0)
+                for (int i = 0; i < Cells.Length; i++)
+                    Cells[i] = new Cell(Cells[i].x - x, Cells[i].y - y);
+            Width = right - x + 1;
+            Height = bottom - y + 1;
         }
-        public Shape Rotate(bool right) => new Shape(Cells.Select(p => right ? new Cell(-p.y, p.x) : new Cell(p.y, -p.x)));
-        public Shape Flip() => new Shape(Cells.Select(p => new Cell(-p.x, p.y)));
-        public Cell Pivot => Cells.OrderBy(p => Math.Abs(2 * p.x - Width + 1) + Math.Abs(2 * p.y - Height + 1)).First();
+
+        // Transformed coordinates already start at zero. Preserve cell order
+        // because the first equally central tile wins the pivot tie.
+        Shape(int count, int width, int height)
+        {
+            Cells = new Cell[count];
+            Width = width;
+            Height = height;
+        }
+        public Shape Rotate(bool right)
+        {
+            var result = new Shape(Cells.Length, Height, Width);
+            for (int i = 0; i < Cells.Length; i++)
+            {
+                var p = Cells[i];
+                result.Cells[i] = right ? new Cell(Height - 1 - p.y, p.x) : new Cell(p.y, Width - 1 - p.x);
+            }
+            return result;
+        }
+        public Shape Flip()
+        {
+            var result = new Shape(Cells.Length, Width, Height);
+            for (int i = 0; i < Cells.Length; i++)
+                result.Cells[i] = new Cell(Width - 1 - Cells[i].x, Cells[i].y);
+            return result;
+        }
+        public Cell Pivot
+        {
+            get
+            {
+                int best = int.MaxValue;
+                var pivot = Cells[0];
+                foreach (var p in Cells)
+                {
+                    int distance = Math.Abs(2 * p.x - Width + 1) + Math.Abs(2 * p.y - Height + 1);
+                    if (distance < best) { best = distance; pivot = p; }
+                }
+                return pivot;
+            }
+        }
     }
 
     public sealed class Match
@@ -369,6 +414,15 @@ namespace Strategio
         }
         public bool CanPlace(Cell anchor) => CanAct && Fits(Footprint, anchor);
 
+        bool FitsAnywhere(Shape shape)
+        {
+            int lastX = Setup.Width - shape.Width, lastY = Setup.Height - shape.Height;
+            for (int y = 0; y <= lastY; y++)
+                for (int x = 0; x <= lastX; x++)
+                    if (Fits(shape, new Cell(x, y))) return true;
+            return false;
+        }
+
         void Refresh()
         {
             Map = new Territory(Board, Setup.Players, pieceIds: PieceId);
@@ -377,25 +431,31 @@ namespace Strategio
             SingleFallback = false;
             if (!CanAct) return;
             Select(0);
+            // Most turns end the search here. Only track duplicate orientations
+            // on crowded boards where the tray's first shape fails to fit.
+            if (FitsAnywhere(Hand)) return;
             var tried = new HashSet<int>();
-            for (int i = 0; i < Bag.Count; i++)
+            var bag = Bag;
+            for (int i = 0; i < bag.Count; i++)
             {
-                var shape = Bag[i];
+                var shape = bag[i];
                 for (int r = 0; r < 8; r++)
                 {
-                    if (r == 4) shape = shape.Flip();
+                    if (r == 4) shape = bag[i].Flip();
+                    else if (r != 0) shape = shape.Rotate(true);
                     int key = 0;
                     foreach (var p in shape.Cells) key |= 1 << (p.x + 5 * p.y);
-                    if (tried.Add(key))
-                        for (int y = 0; y <= Setup.Height - shape.Height; y++)
-                            for (int x = 0; x <= Setup.Width - shape.Width; x++)
-                                if (Fits(shape, new Cell(x, y)))
-                                {
-                                    Select(i);
-                                    Hand = shape;
-                                    return;
-                                }
-                    shape = shape.Rotate(true);
+                    if (!tried.Add(key))
+                    {
+                        if (r == 0) break; // an earlier shape covered this whole family
+                        continue;
+                    }
+                    if ((i != 0 || r != 0) && FitsAnywhere(shape))
+                    {
+                        Selected = i;
+                        Hand = shape;
+                        return;
+                    }
                 }
             }
             // Only if every orientation of every remaining shape is blocked.
@@ -480,7 +540,9 @@ namespace Strategio
             if (anchor.HasValue)
             {
                 var origin = anchor.Value;
-                move.Squares = Footprint.Cells.Select(c => c + origin).ToArray();
+                var offsets = Footprint.Cells;
+                move.Squares = new Cell[offsets.Length];
+                for (int i = 0; i < offsets.Length; i++) move.Squares[i] = offsets[i] + origin;
                 Write(move.Squares, actor, Turn + 1);
             }
             trays[actor].RemoveAt(Selected);

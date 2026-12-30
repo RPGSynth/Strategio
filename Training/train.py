@@ -14,7 +14,7 @@ import time
 import numpy as np
 import torch
 
-from arena import Arena, WORKER, row_bytes, sample_board
+from arena import Arena, PipelinedArena, WORKER, row_bytes, sample_board
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
@@ -25,11 +25,14 @@ EVAL_RULES = 11
 def arguments():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--run", type=Path, default=Path(__file__).parent / "runs" / "duels")
-    p.add_argument("--games", type=int, default=250000, help="Lifetime game target for this run")
-    p.add_argument("--minutes", type=float, default=120, help="Per-launch limit, 0 to use only game target")
+    p.add_argument("--games", type=int, default=250000, help="Lifetime game target, 0 to disable")
+    p.add_argument("--minutes", type=float, default=120, help="Per-launch limit, 0 to disable. Both limits 0 runs until stopped.")
     p.add_argument("--actors", type=int, default=192, help="Parallel boards in a neural inference batch")
     p.add_argument("--threads", type=int, default=min(12, os.cpu_count() or 1))
-    p.add_argument("--sims", type=int, default=12, help="Tree simulations per real move")
+    p.add_argument("--sims", type=int, default=12, help="Tree simulations per searched move")
+    p.add_argument("--pipeline", action="store_true", help="Overlap inference and search in two half-batches")
+    p.add_argument("--search-every", type=int, default=1,
+                   help="Average moves per full search. Other moves use the policy alone.")
     p.add_argument("--candidates", type=int, default=24)
     p.add_argument("--batch", type=int, default=512)
     p.add_argument("--replay", type=int, default=65536)
@@ -54,7 +57,11 @@ def arguments():
         p.error("Invalid probability, time limit, evaluation frequency or port.")
     if not 4 <= a.candidates <= 256 or not 1 <= a.sims <= 512 or not 1 <= a.actors <= 2048:
         p.error("Use 4..256 candidates, 1..512 simulations and 1..2048 actors.")
-    if min(a.threads, a.games, a.batch, a.save_every, a.log_every, a.lr) <= 0 or a.batch > a.replay:
+    if a.pipeline and a.actors % 2:
+        p.error("Pipelined simulation needs an even actor count.")
+    if not 1 <= a.search_every <= 12 or a.games < 0:
+        p.error("Use a search interval of 1..12 and a nonnegative game target.")
+    if min(a.threads, a.batch, a.save_every, a.log_every, a.lr) <= 0 or a.batch > a.replay:
         p.error("Positive sizes and a replay at least as large as the batch are required.")
     if a.actors * row_bytes(a) >= 2**31:
         p.error("Batch is too large for shared memory.")
@@ -71,12 +78,17 @@ class Replay:
         self.pending = [[] for _ in range(a.actors)]
         self.pos = self.count = 0
 
-    def append(self, roots, visits, info):
-        for i, episode in enumerate(self.pending):
-            episode.append((roots[i].copy(), visits[i].copy(), int(info[i, 0])))
+    def append(self, roots, visits, info, fast=False):
+        # A policy-only move provides a real outcome, never a search target.
+        # Both views point at private batch copies, not the shared simulator rows.
+        if not fast:
+            for i, episode in enumerate(self.pending):
+                episode.append((roots[i], visits[i], int(info[i, 0])))
+        labelled = 0
+        for i in np.flatnonzero(info[:, 1]):
+            episode = self.pending[i]
+            labelled += bool(episode)
             result = int(info[i, 1])
-            if not result:
-                continue
             # 1/2 = seat 0/1 wins, 3 = shared human victory, 4 = Plague.
             payoff = (None, (1, -1), (-1, 1), (0, 0), (-1, -1))[result]
             for x, pi, seat in episode:
@@ -86,13 +98,14 @@ class Replay:
                 self.pos = (self.pos + 1) % len(self.x)
             self.count = min(len(self.x), self.count + len(episode))
             episode.clear()
+        return labelled
 
     def sample(self, size, device):
         idx = np.random.randint(self.count, size=size)
         return tuple(torch.from_numpy(buf[idx]).to(device) for buf in (self.x, self.pi, self.y))
 
 
-def update(model, opt, samples, use_gpu):
+def backward(model, opt, samples, use_gpu):
     x, pi, y = samples
     opt.zero_grad(set_to_none=True)
     with torch.autocast(device_type=x.device.type, dtype=torch.bfloat16, enabled=use_gpu):
@@ -103,9 +116,55 @@ def update(model, opt, samples, use_gpu):
     entropy = -(logp.exp() * logp).sum(1).mean()
     loss = policy_loss + value_loss - .015 * entropy
     loss.backward()
-    torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0, error_if_nonfinite=True)
+    norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
+    return torch.stack((policy_loss, value_loss, entropy, norm)).detach()
+
+
+def apply_gradients(opt, stats):
+    values = stats.cpu().tolist()
+    if not np.isfinite(values).all():
+        raise RuntimeError("Nonfinite loss or gradient. Refusing optimizer step.")
     opt.step()
-    return torch.stack((policy_loss, value_loss, entropy)).detach().cpu().tolist()
+    return values[:3]
+
+
+def update(model, opt, samples, use_gpu):
+    return apply_gradients(opt, backward(model, opt, samples, use_gpu))
+
+
+class CudaUpdate:
+    """Capture only the differentiable work. Check gradients before every AdamW step."""
+    def __init__(self, model, opt, samples):
+        self.opt = opt
+        self.inputs = tuple(t.clone() for t in samples)
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            for _ in range(3):
+                backward(model, opt, self.inputs, True)
+        torch.cuda.current_stream().wait_stream(stream)
+        self.graph = torch.cuda.CUDAGraph()
+        # zero_grad(set_to_none=True) during capture makes autograd write
+        # fresh gradients into fixed storage on every replay.
+        with torch.cuda.graph(self.graph):
+            self.stats = backward(model, opt, self.inputs, True)
+
+    def __call__(self, samples):
+        for dst, src in zip(self.inputs, samples):
+            dst.copy_(src, non_blocking=True)
+        self.graph.replay()
+        return apply_gradients(self.opt, self.stats)
+
+
+def search_schedule(interval, seed):
+    """Jitter the search interval so the same seats and move numbers aren't always sampled."""
+    rng = random.Random(seed)
+    while True:
+        yield True
+        if interval > 1:
+            gap = interval + rng.randrange(-1, 2)
+            for _ in range(gap - 1):
+                yield False
 
 
 def benchmark(a, inference):
@@ -118,12 +177,19 @@ def benchmark(a, inference):
     # from the same deal, board, opening seat and Plague setting.
     first = np.zeros(fixed.actors, dtype=np.int32)
     enabled = np.zeros(fixed.actors, dtype=bool)
-    pad = np.zeros((a.actors, row_bytes(a)), dtype=np.uint8)
+    batch = len(inference.inputs)
+    pad = np.zeros((batch, row_bytes(a)), dtype=np.uint8)
 
     class Padded:
         def predict(self, obs):
-            pad[:len(obs)] = obs
-            return inference.predict(pad)[:len(obs)]
+            if len(obs) == batch:
+                return inference.predict(obs)
+            parts = []
+            for start in range(0, len(obs), batch):
+                part = obs[start:start+batch]
+                pad[:len(part)] = part
+                parts.append(inference.predict(pad)[:len(part)])
+            return np.concatenate(parts)
 
     with Arena(fixed, a.eval_seed, evaluation=True) as boards:
         while not first.all():
@@ -232,11 +298,13 @@ def train(a):
     elif log.exists() or checkpoint.exists():
         raise FileExistsError("Use --resume or give --run a new directory.")
     print(f"{label} | {sum(p.numel() for p in model.parameters()):,} parameters | {a.run}", flush=True)
-    inference = Inference(model, a.actors, row_bytes(a), device, not a.no_graph and gpu)
+    use_graph = not a.no_graph and gpu
+    inference = Inference(model, a.actors // (2 if a.pipeline else 1), row_bytes(a), device, use_graph)
+    captured_update = None
     if a.evaluate:
         print(json.dumps(benchmark(a, inference)))
         return
-    if counts["games"] >= a.games:
+    if a.games and counts["games"] >= a.games:
         print("Game target already reached. Increase --games to continue.")
         return
     stop.unlink(missing_ok=True)
@@ -258,6 +326,9 @@ def train(a):
             print(f"Monitor http://127.0.0.1:{server.server_address[1]}/", flush=True)
         except OSError as e:
             print(f"Monitor unavailable ({e}). Continuing with metrics.jsonl.", flush=True)
+    # Older checkpoints searched every move.
+    counts.setdefault("searched_moves", counts["moves"])
+    counts.setdefault("labelled_games", counts["games"])
     start = mark = time.perf_counter()
     last = counts.copy()
     last_save = start
@@ -292,8 +363,9 @@ def train(a):
         nonlocal mark, last
         now = time.perf_counter()
         rates = {k + "_s": round((counts[k] - last[k]) / max(.001, now - mark), 2)
-                 for k in ("games", "moves", "nodes")}
+                 for k in ("games", "moves", "nodes", "searched_moves", "updates")}
         row = dict(**counts, **metrics, **rates, game_rules=EVAL_RULES, status=status, actors=a.actors, sims=a.sims,
+                   search_every=a.search_every, pipeline=a.pipeline,
                    device=label, elapsed=round(now-start+prior_time, 2),
                    utc=datetime.now(timezone.utc).isoformat(), replay=replay.count)
         with log.open("a", encoding="utf-8") as f:
@@ -304,6 +376,8 @@ def train(a):
         mark, last = now, counts.copy()
 
     seed = random.Random((a.seed << 32) + counts["step"]).randrange(2**30)
+    schedule = search_schedule(a.search_every, seed ^ 0x4F27D)
+    simulator = PipelinedArena if a.pipeline else Arena
     try:
         if a.eval_every:
             if a.resume:
@@ -311,25 +385,41 @@ def train(a):
             else:
                 evaluate()
         record("running")
-        with Arena(a, seed) as boards:
+        with simulator(a, seed) as boards:
+            force_search = False
             while True:
-                roots, pi, info = boards.turn(inference)
-                if not np.allclose(pi.sum(1), 1.0):
+                search = next(schedule) or force_search
+                roots, pi, info = boards.turn(inference, fast=not search)
+                force_search = not search and info[:, 13].any()
+                if search and not np.allclose(pi.sum(1), 1.0):
                     raise RuntimeError("Bad visit distribution")
-                replay.append(roots, pi, info)
+                labelled = replay.append(roots, pi, info, fast=not search)
                 done = info[:, 1].astype(int)
                 endings = np.bincount(done, minlength=5)
+                completed = a.actors - int(endings[0])
+                if labelled != completed:
+                    raise RuntimeError("Completed game without a search target")
                 counts["step"] += 1
-                counts["games"] += int((done > 0).sum())
+                counts["games"] += completed
+                counts["labelled_games"] += labelled
                 counts["moves"] += a.actors
+                if search:
+                    counts["searched_moves"] += a.actors
+                    metrics["search_depth"] = float(info[:, 12].mean())
                 counts["nodes"] += int(info[:, 11].sum())
                 counts["plague_games"] += int(info[done > 0, 2].sum())
                 counts["classic_games"] = counts["games"] - counts["plague_games"]
                 for i, key in enumerate(("seat0_wins", "seat1_wins", "ties", "plague_wins"), 1):
                     counts[key] += int(endings[i])
                 step = counts["step"]
-                if replay.count >= a.batch:
-                    losses = update(model, opt, replay.sample(a.batch, device), gpu)
+                if search and replay.count >= a.batch:
+                    samples = replay.sample(a.batch, device)
+                    if use_graph:
+                        if captured_update is None:
+                            captured_update = CudaUpdate(model, opt, samples)
+                        losses = captured_update(samples)
+                    else:
+                        losses = update(model, opt, samples, gpu)
                     metrics.update(zip(("policy_loss", "value_loss", "entropy"), losses))
                     counts["updates"] += 1
                 now = time.perf_counter()
@@ -345,15 +435,14 @@ def train(a):
                 if interrupted or stop.exists():
                     status = "stopped"
                     break
-                if counts["games"] >= a.games or (a.minutes and now-start >= a.minutes*60):
+                if (a.games and counts["games"] >= a.games) or (a.minutes and now-start >= a.minutes*60):
                     status = "complete"
                     break
                 if a.eval_every and step % a.eval_every == 0:
                     evaluate()
-                if step % a.save_every == 0 or now-last_save >= 90 or counts["updates"] == 1:
+                if step % a.save_every == 0 or now-last_save >= 90 or (search and counts["updates"] == 1):
                     save()
                 if step % a.log_every == 0 or now-mark >= 5:
-                    metrics["search_depth"] = float(info[:, 12].mean())
                     record("running")
         if a.eval_every and status == "complete":
             evaluate()

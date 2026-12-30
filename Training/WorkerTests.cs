@@ -90,10 +90,54 @@ static class WorkerTests
         }
     }
 
+    static unsafe void CheckDirectPolicy()
+    {
+        const int side = 8, k = 24;
+        var actor = new Actor(678, side, side, k, 1, -1);
+        byte* row = stackalloc byte[Encoder.Bytes(side, k)];
+        short* moves = (short*)(row + Encoder.Globals * 4);
+        float* output = stackalloc float[k + Actor.InfoSize];
+        for (int turn = 0; turn < 48; turn++)
+        {
+            if (turn == 24) actor = new Actor(679, side, side, k, 0, -1);
+            actor.Observe(row, true);
+            int last = 0;
+            while (last + 1 < k && moves[(last + 1) * Encoder.ActionShorts + 5] != 0) last++;
+            short* selected = moves + last * Encoder.ActionShorts;
+            int kind = selected[23] != 0 ? 4 : selected[9] != 0 ? 3 : selected[8] != 0 ? 2 : selected[7] != 0 ? 1 : 0;
+            // Put all legal mass on the last candidate. Padded logits must
+            // never participate, even when reusing the previous turn's row.
+            for (int i = 0; i < k; i++) output[i] = i < last ? 0 : i == last ? 1 : 100;
+            actor.Commit(output, 0, direct: true);
+            Check(output[k + 10] == kind && output[k + 11] == 1 && output[k + 12] == 0, "direct policy metadata");
+            for (int i = 0; i < k; i++) Check(output[i] == 0, "direct policy has no visit target");
+        }
+    }
+
+    static unsafe void CheckNeighbors(Match game, Cell[] cells, short* action)
+    {
+        Span<int> counts = stackalloc int[5];
+        counts.Clear();
+        foreach (var p in cells)
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dy == 0) continue;
+                    var q = new Cell(p.x + dx, p.y + dy);
+                    if (!game.InBounds(q)) continue;
+                    int owner = game.Board[q.x, q.y];
+                    bool diagonal = dx != 0 && dy != 0;
+                    if (owner >= 0) counts[(diagonal ? 3 : 0) + (owner == game.Seat ? 0 : 1)]++;
+                    else if (owner == Plague.Black && !diagonal) counts[2]++;
+                }
+        for (int i = 0; i < counts.Length; i++) Check(action[17 + i] == counts[i], "neighbor counts");
+    }
+
     public static unsafe int Run()
     {
         CheckConversion();
         CheckAutomaticDeals();
+        CheckDirectPolicy();
         // With cooled visits 3:2, a rounded-up float draw left a residual
         // of 4.77e-7 after both weights were subtracted, aborting training.
         float[] tail = { 0, MathF.Pow(3, 2.5f), MathF.Pow(2, 2.5f), 0 };
@@ -168,6 +212,7 @@ static class WorkerTests
                     if (j >= node.Count) continue;
                     var move = node.Choices[j];
                     var cells = move.Cells(game);
+                    CheckNeighbors(game, cells, action);
                     if (game.FinalRound)
                     {
                         Check(move.Kind == 0, "search must only propose builds in the final round");
@@ -264,7 +309,7 @@ static class WorkerTests
         // Drive the same observation / reply cycle as the mapped worker using
         // uniform policy weights and neutral value estimates in place of CUDA.
         var actor = new Actor(105, 4, side, k, .5, -1);
-        float* reply = stackalloc float[k + 13];
+        float* reply = stackalloc float[k + Actor.InfoSize];
         for (int turn = 0; turn < 96; turn++)
         {
             int legal = 0;

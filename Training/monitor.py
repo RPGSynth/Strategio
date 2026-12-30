@@ -168,6 +168,7 @@ canvas{position:absolute;width:100%;height:100%;inset:0}
 dt{display:flex;align-items:center;gap:8px}dd{margin:2px 0 0;font-weight:600;font-size:clamp(19px,2.1vw,30px);
  line-height:1.28;letter-spacing:-.6px}
 .stats small{color:var(--muted);display:block;font-size:13px}
+#games_avg{color:var(--mint);font-weight:600}
 .gem{display:inline-block;width:14px;height:14px;border:1px solid #ffffff44;border-radius:3px;
  background:linear-gradient(160deg,#ffffff33,transparent 50%),var(--tile);box-shadow:inset 0 -2px 3px #0004}
 .sub{color:var(--muted);font-size:14px;margin-top:16px}
@@ -207,14 +208,16 @@ footer{margin-top:20px;padding:0 3px;flex-wrap:wrap}
 </section>
 <div class="right">
 <section><dl class="stats">
-<div><dt>Games</dt><dd id="games">—</dd><small id="games_s">Games/s</small></div>
-<div><dt>Moves</dt><dd id="moves">—</dd><small id="moves_s">Moves/s</small></div>
-<div><dt>Updates</dt><dd id="step">—</dd><small id="nodes_s">Nodes/s</small></div>
+<div><dt>Games</dt><dd id="games">—</dd><small id="games_s">Games/s</small><small id="games_avg"></small></div>
+<div><dt>Moves</dt><dd id="moves">—</dd><small id="moves_s">Moves/s</small>
+<small id="searched_moves_s" title="Moves with a full tree search each second"></small></div>
+<div><dt>Updates</dt><dd id="step">—</dd><small id="updates_s">Updates/s</small><small id="nodes_s"></small></div>
 </dl></section>
 <section class="trend">
 <div class="row"><h2>Training</h2>
 <select id="metric" aria-label="Metric history">
 <option value="eval_win">Policy vs random</option><option value="moves_s" selected>Moves / second</option><option value="games_s">Games / second</option>
+<option value="searched_moves_s">Searched moves / second</option><option value="updates_s">Updates / second</option>
 <option value="nodes_s">Nodes / second</option><option value="policy_loss">Policy loss</option>
 <option value="value_loss">Value loss</option><option value="entropy">Policy entropy</option></select></div>
 <div class="plot"><svg id="chart" viewBox="0 0 500 158" role="img" aria-label="Training metric history"></svg>
@@ -241,7 +244,48 @@ const set = (id,text) => { $(id).textContent = text; };
 const fmt = (n, digits=1) => Number.isFinite(n) ? n.toLocaleString("en-US",{maximumFractionDigits:digits}) : "—";
 const count = n => n >= 1e7 ? (n/1e6).toFixed(2)+"M" : fmt(n,0);
 const duration = n => [Math.floor(n/3600), Math.floor(n/60)%60, Math.floor(n)%60].map(x=>String(x).padStart(2,"0")).join(":");
-let rows=[], sample=null;
+let rows=[], rates=[], sample=null;
+
+// Keep loss and evaluation history across resumes. Rate charts and averages
+// start at this launch's first record, which has zero moves per second.
+function currentRates(history) {
+  let first=history.length-1;
+  while(first>0) {
+    const r=history[first], prev=history[first-1];
+    if((prev.status && prev.status!=="running") || r.moves_s===0 || r.step<=prev.step ||
+       r.elapsed<=prev.elapsed || r.games<prev.games || r.moves<prev.moves ||
+       (r.search_every??1)!==(prev.search_every??1) || !!r.pipeline!==!!prev.pipeline ||
+       r.sims!==prev.sims || r.actors!==prev.actors)break;
+    first--;
+  }
+  return history.slice(first).map((r,i)=>{
+    const prev=history[first+i-1];
+    // Older logs searched every move and recorded only the cumulative update count.
+    const updates=i>0 ? (r.updates-prev.updates)/(r.elapsed-prev.elapsed) : null;
+    return {...r,updates_s:r.updates_s??updates,searched_moves_s:r.searched_moves_s??((r.search_every??1)===1?r.moves_s:null)};
+  });
+}
+function gamesAverage() {
+  if(rates.length<2)return "";
+  const last=rates.at(-1), start=Math.max(last.elapsed-30,rates[0].elapsed);
+  const seconds=last.elapsed-start;
+  if(!(seconds>0))return "";
+  // Interpolate the count at the window boundary. Benchmark pauses and
+  // other long batches must carry their full weight in elapsed seconds.
+  let i=1;
+  while(i<rates.length-1 && rates[i].elapsed<start)i++;
+  const a=rates[i-1], b=rates[i];
+  const count=a.games+(b.games-a.games)*(start-a.elapsed)/(b.elapsed-a.elapsed);
+  const avg=(last.games-count)/seconds;
+  return Number.isFinite(avg) ? fmt(avg)+" games/s · "+(seconds>=29.99?"30s avg":"since start") : "";
+}
+function showRates(live) {
+  const r=live && rates.at(-1)?.moves_s>0 ? rates.at(-1) : {};
+  for(const [key,label] of [["games_s"," games/s"],["moves_s"," moves/s"],["updates_s"," updates/s"],
+                           ["searched_moves_s"," searched/s"],["nodes_s"," nodes/s"]])
+    set(key,fmt(r[key])+label);
+  set("games_avg",live?gamesAverage():"");
+}
 
 function drawBoard() {
   const c=$("board"), dpr=Math.min(2,window.devicePixelRatio || 1);
@@ -282,7 +326,8 @@ function showSample(s) {
   drawBoard();
 }
 function plot() {
-  const key=$("metric").value, data=rows.filter(r=>Number.isFinite(r[key])&&Number.isFinite(r.step));
+  const key=$("metric").value, source=key.endsWith("_s")?rates.filter(r=>r.moves_s!==0):rows;
+  const data=source.filter(r=>Number.isFinite(r[key])&&Number.isFinite(r.step));
   $("noChart").hidden=data.length>0;
   if(!data.length){$("chart").replaceChildren();set("readout","");return}
   const values=data.map(r=>r[key]), a=data[0].step, b=data.at(-1).step;
@@ -307,16 +352,17 @@ function plot() {
 }
 function display(state) {
   rows=state.rows;
+  rates=currentRates(rows);
   const r=rows.at(-1);
   showSample(state.sample); plot();
   const status=!r?"waiting":r.status==="running" && state.age>90?"stale":r.status;
   set("state",({running:"Training",complete:"Complete",stopped:"Stopped",stale:"Awaiting update",waiting:"Waiting for trainer"})[status] || status);
   $("state").dataset.state=status;
+  showRates(status==="running");
   if(!r)return;
   set("elapsed",duration(r.elapsed||0));
   for(const key of ["games","moves"])set(key,count(r[key]));
   set("step",count(r.updates));
-  for(const [key,label] of [["games_s"," games/s"],["moves_s"," moves/s"],["nodes_s"," nodes/s"]])set(key,fmt(r[key])+label);
   set("loss","Policy loss "+fmt(r.policy_loss,3)+"  ·  Value loss "+fmt(r.value_loss,3));
   set("eval",Number.isFinite(state.evaluation)?fmt(state.evaluation*100)+"% vs random builder":"");
   const recent=state.recent;
@@ -325,7 +371,11 @@ function display(state) {
   });
   set("mix",fmt(recent.classic_games)+" classic  ·  "+fmt(recent.plague_games)+" with Plague"+
     (recent.plague_games?"  ·  "+fmt(recent.plague_wins*100/recent.plague_games)+"% Plague wins":""));
-  set("config",[r.device,fmt(r.actors)+" actors",fmt(r.sims)+" simulations per move"].join("   ·   "));
+  const config=[r.device,fmt(r.actors)+" actors"];
+  if(r.pipeline)config.push("Pipelined");
+  if(r.search_every>1)config.push(fmt(r.sims)+" simulations per searched move","≈ 1 in "+fmt(r.search_every)+" moves searched");
+  else config.push(fmt(r.sims)+" simulations per move");
+  set("config",config.join("   ·   "));
   set("updated",r.utc?"Updated "+new Date(r.utc).toLocaleTimeString():"");
 }
 async function poll(){
@@ -335,6 +385,7 @@ async function poll(){
       if(!response.ok)throw Error();
       display(await response.json());
     } catch {
+      showRates(false);
       set("state","Reconnecting");$("state").dataset.state="offline";
     }
   }

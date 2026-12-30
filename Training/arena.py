@@ -1,4 +1,6 @@
-"""Single-producer shared memory bridge to the .NET game/search process."""
+"""Shared memory bridge to one or two .NET game/search processes."""
+from contextlib import ExitStack
+from copy import copy
 import mmap
 import subprocess
 import tempfile
@@ -7,10 +9,42 @@ from pathlib import Path
 import numpy as np
 
 WORKER = Path(__file__).parent / "bin" / "Release" / "net8.0" / "SelfPlay.dll"
+INFO_SIZE = 14  # Actor.InfoSize, including the next-move search request.
 
 
 def row_bytes(args):
     return 384 + 64 * args.candidates + 12 * args.max_side ** 2
+
+
+def _turn(workers, inference, fast):
+    """Alternate predictions, handing each worker back its buffer immediately."""
+    first = workers[0]
+    n, k = first.batch, first.k
+    batch = n * len(workers)
+    # Fast turns train no policy target. Only the live display needs a root.
+    roots = np.empty((1 if fast else batch, first.size), np.uint8)
+    for step in range(1 if fast else first.sims + 1):
+        for i, worker in enumerate(workers):
+            worker.expect(b'S' if step else b'R')
+            if not step:
+                if not fast:
+                    roots[i*n:(i+1)*n] = worker.obs
+                elif not i:
+                    roots[:] = worker.obs[:1]
+            worker.out[:, :k+2] = inference.predict(worker.obs)
+            # While we serve the other half, this process searches its next leaf.
+            worker.child.stdin.write(b'F' if fast else b'.')
+
+    pi = np.zeros((batch, k), np.float32) if fast else np.empty((batch, k), np.float32)
+    info = np.empty((batch, INFO_SIZE), np.float32)
+    for i, worker in enumerate(workers):
+        worker.expect(b'T')
+        rows = slice(i*n, (i+1)*n)
+        if not fast:
+            pi[rows] = worker.out[:, :k]
+        info[rows] = worker.out[:, k:]
+        worker.child.stdin.write(b'.')
+    return roots, pi, info
 
 
 class Arena:
@@ -19,14 +53,14 @@ class Arena:
         self.k = args.candidates
         self.sims = 0 if evaluation else args.sims
         self.size = row_bytes(args)
-        length = self.batch * (self.size + (self.k + 13) * 4)
+        length = self.batch * (self.size + (self.k + INFO_SIZE) * 4)
         self.temp = tempfile.TemporaryDirectory(prefix="strategio-")
         path = Path(self.temp.name) / "boards.bin"
         with path.open("w+b") as f:
             f.truncate(length)
             self.memory = mmap.mmap(f.fileno(), length)
         self.obs = np.ndarray((self.batch, self.size), np.uint8, buffer=self.memory)
-        self.out = np.ndarray((self.batch, self.k + 13), np.float32, buffer=self.memory,
+        self.out = np.ndarray((self.batch, self.k + INFO_SIZE), np.float32, buffer=self.memory,
                               offset=self.batch * self.size)
         command = ["dotnet", str(WORKER), str(path), self.batch, args.min_side, args.max_side,
                    self.k, self.sims, seed, args.threads, args.plague_rate, "eval" if evaluation else "play"]
@@ -38,17 +72,8 @@ class Arena:
         if got != stage:
             raise RuntimeError(f"Simulator expected {stage!r}, got {got!r}, status {self.child.poll()}")
 
-    def turn(self, inference):
-        for i in range(self.sims + 1):
-            self.expect(b'S' if i else b'R')
-            if not i:
-                roots = self.obs.copy()
-            self.out[:, :self.k+2] = inference.predict(self.obs)
-            self.child.stdin.write(b'.')
-        self.expect(b'T')
-        pi, data = self.out[:, :self.k].copy(), self.out[:, self.k:].copy()
-        self.child.stdin.write(b'.')
-        return roots, pi, data
+    def turn(self, inference, fast=False):
+        return _turn((self,), inference, fast)
 
     def __enter__(self):
         return self
@@ -64,6 +89,29 @@ class Arena:
         del self.obs, self.out
         self.memory.close()
         self.temp.cleanup()
+
+
+class PipelinedArena:
+    """Two equal self-play batches with a single synchronous half-batch predictor."""
+    def __init__(self, args, seed):
+        if args.actors < 2 or args.actors % 2:
+            raise ValueError("Pipelined self-play needs a positive even number of actors.")
+        half = copy(args)
+        half.actors //= 2
+        # Match Program.cs's unchecked(seed + 65537 * i), including Int32 wrap.
+        second = (int(seed) + 65537 * half.actors + 2**31) % 2**32 - 2**31
+        with ExitStack() as stack:
+            self._workers = tuple(stack.enter_context(Arena(half, s)) for s in (seed, second))
+            self._stack = stack.pop_all()
+
+    def turn(self, inference, fast=False):
+        return _turn(self._workers, inference, fast)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return self._stack.__exit__(*exc)
 
 
 def sample_board(raw, info, args):

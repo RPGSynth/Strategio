@@ -20,24 +20,22 @@ sealed class Node
     internal readonly Match State;
     internal readonly Choice[] Choices;
     internal readonly int Count;
-    readonly float[] prior;
-    readonly Node[] children;
+    float[] prior;
+    Node[] children;
     internal readonly Node Parent;
     int visits;
     float sum0, sum1;
     Values initial;
-    public int VisitsAt(int i) => children[i]?.visits ?? 0;
+    public int VisitsAt(int i) => children?[i]?.visits ?? 0;
 
-    public Node(Match m, int k, Random rng, Node parent = null)
+    public Node(Match m, int k, Random rng, Node parent = null, Choice[] storage = null)
     {
         State = m;
         Parent = parent;
         if (m.Finished) return;
-        Choices = new Choice[k];
+        Choices = storage ?? new Choice[k];
         Count = Actions.Generate(m, rng, Choices);
         if (Count == 0) throw new InvalidOperationException("No legal action in a live state.");
-        prior = new float[Count];
-        children = new Node[Count];
     }
 
     // One network evaluation per new leaf, amortized over many games.
@@ -51,6 +49,7 @@ sealed class Node
             return;
         }
         int k = Choices.Length;
+        prior ??= new float[Count];
         float noise = training && Parent == null ? .22f : 0;
         Span<float> random = stackalloc float[Count];
         float total = 0;
@@ -83,12 +82,14 @@ sealed class Node
         initial = new(.68f * a + .32f * (difference - risk), .68f * b + .32f * (-difference - risk));
     }
 
-    public Node Descend(Random rng, out int depth)
+    public Node Descend(Random rng, out int depth, Choice[] storage = null)
     {
         Node node = this;
         depth = 0;
         while (!node.State.Finished)
         {
+            // Most leaves are evaluated only once and never have children.
+            node.children ??= new Node[node.Count];
             int seat = node.State.Seat, best = 0;
             float explore = 2.4f * MathF.Sqrt(1 + node.visits);
             float max = float.NegativeInfinity;
@@ -107,7 +108,7 @@ sealed class Node
                 // expanded. Never use the actual game's future random seed.
                 var next = node.State.Fork(rng.Next());
                 if (!node.Choices[best].Apply(next)) throw new InvalidOperationException("Illegal search action");
-                return node.children[best] = new Node(next, node.Choices.Length, rng, node);
+                return node.children[best] = new Node(next, node.Choices.Length, rng, node, storage);
             }
             node = node.children[best];
         }
@@ -166,12 +167,17 @@ sealed class Node
 
 sealed class Actor
 {
+    public const int InfoSize = 14;
     readonly Random rng;
     readonly Random deals;
     readonly int min, max, k, evalSeat;
     readonly double plagueRate;
     readonly int[] deal = new int[21];
+    // At most one new nonterminal node per evaluation. Keep just its value
+    // buffer across turns, never the tree or a reference to a past board.
+    readonly List<Choice[]> buffers = new();
     Match game;
+    bool searched;
     Node root, leaf;
     int evaluations, maxDepth;
 
@@ -186,8 +192,15 @@ sealed class Actor
         deals = new Random(seed);
     }
 
+    Choice[] BufferAt(int index)
+    {
+        if (index == buffers.Count) buffers.Add(new Choice[k]);
+        return buffers[index];
+    }
+
     void Start()
     {
+        searched = false;
         bool enabled = deals.NextDouble() < plagueRate;
         int low = enabled ? Math.Max(min, Rules.Minimum) : min;
         int w = deals.Next(low, max + 1);
@@ -203,13 +216,13 @@ sealed class Actor
         if (first)
         {
             if (game == null || game.Finished) Start();
-            root = leaf = new Node(game, k, rng);
+            root = leaf = new Node(game, k, rng, storage: BufferAt(0));
             evaluations = 1;
             maxDepth = 0;
         }
         else
         {
-            leaf = root.Descend(rng, out int depth);
+            leaf = root.Descend(rng, out int depth, BufferAt(evaluations));
             maxDepth = Math.Max(maxDepth, depth);
             if (leaf.State.Finished)
             {
@@ -228,9 +241,25 @@ sealed class Actor
         if (!first) leaf.Backup();
     }
 
-    public unsafe void Commit(float* output, int sims)
+    public unsafe void Commit(float* output, int sims, bool direct = false)
     {
-        int selected = root.PlayIndex(rng, evalSeat);
+        // A fast move uses only the model's legal root weights. Read them
+        // before clearing the visit targets in this same shared-memory row.
+        int selected = 0;
+        if (direct && game.Setup.PlagueEnabled)
+        {
+            // Greedy duels against a shared hazard overuse sieges. Preserve
+            // the learned mix of builds and tactics on these fast turns.
+            selected = Node.SampleVisits(new ReadOnlySpan<float>(output, root.Count), rng.NextDouble());
+        }
+        else if (direct)
+        {
+            for (int i = 1; i < root.Count; i++)
+                if (output[i] > output[selected]) selected = i;
+            if (!(output[selected] > 0) || !float.IsFinite(output[selected]))
+                throw new InvalidOperationException("Invalid direct policy");
+        }
+        else selected = root.PlayIndex(rng, evalSeat);
         for (int i = 0; i < k; i++)
             output[i] = i < root.Count && sims > 0 ? root.VisitsAt(i) / (float)sims : 0;
         float* info = output + k;
@@ -246,6 +275,13 @@ sealed class Actor
         info[11] = evaluations;
         info[12] = maxDepth;
         if (!action.Apply(game) || game.Scouting) throw new InvalidOperationException("Illegal self-play move");
+        searched |= !direct;
+        // Even a very short game must supply a real search target. After
+        // this move the next action can consume its own slot, the other
+        // seat's outstanding skips and up to two new skips for the actor.
+        info[13] = !searched && !game.Finished &&
+            game.Remaining <= 1 + game.SkipCount(1 - game.Seat) +
+            (game.CanPierce ? 2 : game.CanUseTactics ? 1 : 0) ? 1 : 0;
         info[1] = !game.Finished ? 0 : game.PlagueWins ? 4 :
             game.Map.Scores[0] > game.Map.Scores[1] ? 1 : game.Map.Scores[1] > game.Map.Scores[0] ? 2 : 3;
         root = leaf = null;

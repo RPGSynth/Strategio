@@ -25,14 +25,14 @@ static class Program
         using var buffer = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.ReadWrite,
             HandleInheritability.None, leaveOpen: true);
         using var view = buffer.CreateViewAccessor();
-        if (file.Length != (long)batch * (bytes + 4 * (k + 13))) throw new InvalidOperationException("Protocol size mismatch");
+        if (file.Length != (long)batch * (bytes + 4 * (k + Actor.InfoSize))) throw new InvalidOperationException("Protocol size mismatch");
         using var input = Console.OpenStandardInput();
         using var output = Console.OpenStandardOutput();
-        bool Signal(char stage)
+        int Signal(char stage)
         {
             output.WriteByte((byte)stage);
             output.Flush();
-            return input.ReadByte() == '.';
+            return input.ReadByte();
         }
         var workers = new Actor[batch];
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = threads };
@@ -44,17 +44,35 @@ static class Program
         {
             nint start = (nint)ptr;
             nint replies = start + batch * bytes;
+            // Each actor owns both of its rows. Accept the previous prediction
+            // and prepare the next leaf (or commit) in a single parallel pass.
+            int round = 0;
+            Action<int> observe = i => workers[i].Observe((byte*)start + i * bytes, true);
+            Action<int> advance = i =>
+            {
+                var actor = workers[i];
+                float* prediction = (float*)replies + i * (k + Actor.InfoSize);
+                actor.Accept(prediction, round == 0);
+                if (round == sims) actor.Commit(prediction, sims);
+                else actor.Observe((byte*)start + i * bytes, false);
+            };
+            Action<int> fast = i => workers[i].Commit((float*)replies + i * (k + Actor.InfoSize), 0, direct: true);
             while (true)
             {
-                for (int j = 0; j <= sims; j++)
+                Parallel.For(0, batch, parallel, observe);
+                int command = Signal('R');
+                if (command == 'F' && args[9] == "play")
+                    Parallel.For(0, batch, parallel, fast);
+                else
                 {
-                    bool first = j == 0;
-                    Parallel.For(0, batch, parallel, i => workers[i].Observe((byte*)start + i * bytes, first));
-                    if (!Signal(first ? 'R' : 'S')) return 0;
-                    Parallel.For(0, batch, parallel, i => workers[i].Accept((float*)replies + i * (k + 13), first));
+                    if (command != '.') return 0;
+                    for (round = 0; round <= sims; round++)
+                    {
+                        if (round > 0 && Signal('S') != '.') return 0;
+                        Parallel.For(0, batch, parallel, advance);
+                    }
                 }
-                Parallel.For(0, batch, parallel, i => workers[i].Commit((float*)replies + i * (k + 13), sims));
-                if (!Signal('T')) return 0;
+                if (Signal('T') != '.') return 0;
             }
         }
         finally { view.SafeMemoryMappedViewHandle.ReleasePointer(); }

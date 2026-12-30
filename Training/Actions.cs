@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Numerics;
 using Strategio;
 
 namespace SelfPlay;
@@ -94,7 +95,7 @@ public static class Actions
     {
         public readonly int Slot;
         readonly int stride, length;
-        int pos, left;
+        int pos, left, maskOffset, legal;
 
         public Cursor(int slot, int length, Random rng)
         {
@@ -113,26 +114,58 @@ public static class Actions
             return x == 1;
         }
 
-        public bool Next(Match m, out Choice choice)
+        // On crowded boards a large piece can have no legal anchor anywhere.
+        // Intersect shifted rows of empty squares to check up to 64 anchors
+        // at once. Keep visiting the survivors in the original random order.
+        public void Filter(Orientations variants, ReadOnlySpan<ulong> empty, Span<ulong> masks, ref int used)
+        {
+            maskOffset = used;
+            int height = empty.Length - 4;
+            for (int i = 0; i < variants.Count; i++)
+            {
+                var cells = variants.Shapes[variants.Distinct[i]].Cells;
+                for (int y = 0; y < height; y++)
+                {
+                    ulong row = ulong.MaxValue;
+                    foreach (var p in cells) row &= empty[y + p.y] >> p.x;
+                    masks[used++] = row;
+                    legal += BitOperations.PopCount(row);
+                }
+            }
+            if (legal == 0) left = 0;
+        }
+
+        public bool Next(Match m, ReadOnlySpan<ulong> masks, out Choice choice)
         {
             choice = default;
             if (left == 0) return false;
             int w = m.Setup.Width, h = m.Setup.Height;
             var variants = Orientations.Of(m.SingleFallback ? m.Footprint : m.Bag[Slot]);
+            int shift = BitOperations.TrailingZeroCount((uint)variants.Count);
             while (left > 0)
             {
                 left--;
-                int transform = variants.Distinct[pos % variants.Count];
-                int anchor = pos / variants.Count;
+                // A square's eight symmetries give 1, 2, 4 or 8 variants.
+                int orientation = pos & (variants.Count - 1);
+                int transform = variants.Distinct[orientation];
+                int anchor = pos >> shift;
                 pos += stride;
                 if (pos >= length) pos -= length;
                 int x = anchor % w, y = anchor / w;
-                var shape = variants.Shapes[transform];
-                if (x + shape.Width > w || y + shape.Height > h) continue;
-                bool fits = true;
-                foreach (var p in shape.Cells)
-                    if (m.Board[x + p.x, y + p.y] != -1) { fits = false; break; }
-                if (!fits) continue;
+                if (legal > 0)
+                {
+                    if ((masks[maskOffset + orientation * h + y] & (1UL << x)) == 0) continue;
+                    if (--legal == 0) left = 0;
+                }
+                else
+                {
+                    var shape = variants.Shapes[transform];
+                    if (x + shape.Width > w || y + shape.Height > h) continue;
+                    bool fits = true;
+                    foreach (var p in shape.Cells)
+                        if (m.Board[x + p.x, y + p.y] != -1) { fits = false; break; }
+                    if (!fits) continue;
+                }
                 choice = new Choice(Slot, transform, x, y, 0);
                 return true;
             }
@@ -146,7 +179,7 @@ public static class Actions
         var bag = m.Bag;
         Span<Cursor> cursors = stackalloc Cursor[bag.Count];
         Span<int> keys = stackalloc int[bag.Count];
-        int slots = 0;
+        int slots = 0, orientations = 0;
         for (int i = 0; i < bag.Count; i++)
         {
             var shape = Orientations.Of(bag[i]);
@@ -156,7 +189,23 @@ public static class Actions
             int index = rng.Next(slots + 1);
             if (index != slots) cursors[slots] = cursors[index];
             cursors[index] = new Cursor(i, m.Board.Length * (m.SingleFallback ? 1 : shape.Count), rng);
+            orientations += shape.Count;
             slots++;
+        }
+        bool dense = !m.SingleFallback && 2 * (m.Filled + m.Map.Plagued) >= m.Board.Length;
+        int h = m.Setup.Height;
+        Span<ulong> masks = stackalloc ulong[dense ? orientations * h : 0];
+        if (dense)
+        {
+            // Four zero rows catch any overhang of a five-tile shape.
+            Span<ulong> empty = stackalloc ulong[h + 4];
+            empty.Clear();
+            for (int x = 0; x < m.Setup.Width; x++)
+                for (int y = 0; y < h; y++)
+                    if (m.Board[x, y] == -1) empty[y] |= 1UL << x;
+            int used = 0;
+            for (int i = 0; i < slots; i++)
+                cursors[i].Filter(Orientations.Of(bag[cursors[i].Slot]), empty, masks, ref used);
         }
         int count = 0;
         // Interleave distinct shapes so symmetric and awkward pieces get a turn.
@@ -164,7 +213,7 @@ public static class Actions
         {
             int before = count;
             for (int i = 0; i < slots && count < buffer.Length; i++)
-                if (cursors[i].Next(m, out var choice)) buffer[count++] = choice;
+                if (cursors[i].Next(m, masks, out var choice)) buffer[count++] = choice;
             if (count == before) break;
         }
         if (m.CanUseTactics && buffer.Length > 1)

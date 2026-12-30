@@ -4,10 +4,17 @@ param(
     [string]$Run = (Join-Path $PSScriptRoot 'runs\duels'),
     [int]$Games = 1000000, [int]$Minutes = 120,
     [int]$Actors = 256, [int]$Threads = 12, [int]$Sims = 16,
+    [int]$Seed = 3419, [ValidateRange(1,12)][int]$SearchEvery = 1,
+    [switch]$Pipeline, [switch]$Turbo,
     [int]$MinSide = 8, [int]$MaxSide = 20, [int]$Port = 8756,
     [switch]$Background
 )
 $ErrorActionPreference = 'Stop'
+if ($Turbo) {
+    if (!$PSBoundParameters.ContainsKey('Actors')) { $Actors = 512 }
+    if (!$PSBoundParameters.ContainsKey('SearchEvery')) { $SearchEvery = 12 }
+    $Pipeline = $true
+}
 $Run = [System.IO.Path]::GetFullPath($Run)
 $checkpoint = Join-Path $Run 'latest.pt'
 $log = Join-Path $Run 'metrics.jsonl'
@@ -39,7 +46,10 @@ if ($Mode -eq 'Train' -and (Test-Path -LiteralPath (Join-Path $Run 'pid'))) {
 if ($LASTEXITCODE) { throw 'Failed to build the simulation worker.' }
 $arguments = @('-u','train.py','--run',$Run,'--games',$Games,'--minutes',$Minutes,'--actors',$Actors,
                '--sims',$Sims,'--threads',$Threads,'--min-side',$MinSide,'--max-side',$MaxSide,
-               '--port',$Port,'--eval-every',1000,'--save-every',500,'--log-every',50)
+               '--port',$Port,'--seed',$Seed,'--search-every',$SearchEvery,
+               '--eval-every',(1000 * $SearchEvery),'--save-every',(500 * [Math]::Min(4,$SearchEvery)),
+               '--log-every',(50 * [Math]::Min(4,$SearchEvery)))
+if ($Pipeline) { $arguments += '--pipeline' }
 if ($Mode -eq 'Evaluate') { $arguments += '--evaluate' }
 elseif (Test-Path -LiteralPath $checkpoint) { $arguments += '--resume' }
 if ($Background) {

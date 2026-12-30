@@ -22,17 +22,34 @@ From the repository root, with the intended Python environment activated, use Po
 
 The first command starts training and resumes from the latest checkpoint if one exists. The other two commands inspect progress and request a clean stop. Use `-Python 'C:\path\to\python.exe'` to select an interpreter explicitly. Without `-Background`, the trainer reports progress in the terminal and Ctrl+C requests a checkpoint.
 
+### Faster self-play
+
+For a two-hour run with no game-count cap on a CUDA PC, use the following command. To run until a manual stop, set both limits to zero. A running trainer keeps its current settings until a clean stop and relaunch.
+
+```powershell
+.\Training\Run.ps1 -Background -Turbo -Games 0 -Minutes 120
+```
+
+Turbo splits 512 games across two simulators. One prepares the next positions while the GPU evaluates the other. It schedules a full tree search about once every 12 decisions. The interval varies by one decision to avoid repeatedly sampling the same player or phase. Other decisions take a single policy evaluation. Classic selects the highest-ranked legal move. With the Plague, the agent samples the learned distribution so both players retain a mix of building and attacking. This only changes training. The phone game still searches every AI move.
+
+Only a searched decision supplies a policy target. A game ending on a fast move still assigns its actual outcome to all earlier searched decisions. If a game has no target yet and could finish on the next action, the worker requests an extra search for that batch. The trainer verifies that every completed game supplied a target and records the count as `labelled_games`. After the replay buffer contains one training batch, the network updates once per searched batch. Compare **searched moves/s** and **updates/s** alongside **games/s**. More completed games alone cannot establish that the policy is stronger.
+
+For full search on every decision with two workers use `-Turbo -SearchEvery 1`. The dashboard reports a rolling 30-second game rate, the active search settings, and charts for the number of searched moves and optimizer updates per second.
+
 The [local dashboard](http://127.0.0.1:8756/) works while training runs. It shows a sampled position, exact scores, lifetime game counts, move rates, network updates and model losses. **Recent outcomes** covers the interval between the oldest and newest of the last 200 log records under the current rules. Its Plague win rate counts only games with the Plague enabled. The page polls every 1.6 seconds. Consecutive samples may come from different games. Closing the page leaves training running. To review a finished run, use `.\Training\Run.ps1 -Mode Monitor`.
 
 ### Windows launcher settings
 
 | Setting | Default | Meaning |
 | --- | ---: | --- |
-| `-Games` | 1000000 | Lifetime target, checked after each batch |
-| `-Minutes` | 120 | Time limit per launch, 0 to use only the game target |
-| `-Actors` | 256 | Concurrent games, one GPU batch |
-| `-Threads` | 12 | Maximum CPU parallelism in the simulator |
-| `-Sims` | 16 | Tree simulations per played move |
+| `-Games` | 1000000 | Lifetime target, checked after each batch. Use 0 for no game limit |
+| `-Minutes` | 120 | Time limit per launch. Use 0 for no time limit |
+| `-Actors` | 256 | Concurrent games across workers. Turbo defaults to 512 |
+| `-Threads` | 12 | Maximum CPU parallelism per simulator |
+| `-Sims` | 16 | Tree simulations per searched decision |
+| `-SearchEvery` | 1 | Scheduled interval between searches, 1–12. Turbo defaults to 12 |
+| `-Pipeline` | Off | Two workers, each using half of an even actor count |
+| `-Seed` | 3419 | Training seed. Resuming offsets random streams by the saved step |
 | `-MinSide`, `-MaxSide` | 8, 20 | Inclusive width and height range |
 | `-Port` | 8756 | Dashboard bound to loopback, 0 to disable |
 | `-Run` | Training/runs/duels | Local files for this experiment |
@@ -84,20 +101,20 @@ python Training/test_phone.py
 - Both seats use the same residual convolutional network. Inputs are relative to the acting player. They include the board and piece connections, territory ownership and splits, shields, all three scores and the leader's margin over the Plague scaled by the square root of the area, pending skips, turn order, the full shape inventories and the starting deal. A dedicated input identifies Plague mode. The opening position already includes the first black piece and its score.
 - The policy sees the newest surviving black tile in global input 13 and the pending wall target after a shield break in input 20. Both positions count squares from one in row-major order and divide by the actual board area, excluding padding. Zero means the position is absent. A shield break leaves the newest tile unchanged.
 - The agents never spend a turn or shape to scout. They can build in any orientation, siege, fortify or pass. The candidate generator samples up to 24 different legal choices per position. It cycles through distinct shapes and retains room for tactics. It samples normal attacks, reinforcements and piercing attacks separately for player and Plague targets. The observation includes each seat’s remaining skip count and distinguishes piercing from removing only a shield. The network processes both the newly placed shape and its target. The final round offers only placements. Each skipped slot starts with its own Plague draw and advances automatically, without creating an extra training decision.
-- Each actor builds a fresh Monte Carlo tree. A PUCT rule combines the policy prior with accumulated returns. The root adds exploration noise. Expanding an edge plays a real move on an independent match fork, sampling any upcoming Plague draws. The tree keeps one sample per edge and never receives the live future seed.
+- On a searched move each actor builds a fresh Monte Carlo tree. A PUCT rule combines the policy prior with accumulated returns. The root adds exploration noise. Expanding an edge plays a real move on an independent match fork, sampling any upcoming Plague draws. The tree keeps one sample per edge and never receives the live future seed.
 - A nonterminal leaf combines 68% learned value with 32% of an estimate based on score, material that can still fit in the scheduled turns and Plague risk. Search compares the higher of the two projected player scores with the projected Plague score. It budgets one tile per future turn. Playing out a move accounts for any shield that absorbs growth. The former siege input stays at zero for checkpoint compatibility. Terminal values come directly from the game. Search tracks both seats separately because turns can repeat and the Plague can defeat both players.
 - The policy learns from root visit counts. Early moves sample those counts directly. The second half raises them to the power 2.5 to favour stronger moves. The value head predicts both terminal outcomes. A win is +1, a loss is −1 and a shared first place is 0 for each. A Plague victory gives both players −1, including when the Plague ties the leader.
-- Only completed trajectories enter the 65,536-position replay buffer. AdamW optimizes policy cross-entropy, squared value error and a small entropy bonus. A fixed-size shared-memory buffer and pipe signals connect the parallel .NET worker to PyTorch. GPU runs use BF16 autocasting and CUDA graph replay.
+- Only completed trajectories enter the 65,536-position replay buffer. AdamW optimizes policy cross-entropy, squared value error and a small entropy bonus. Each .NET worker exchanges data with PyTorch through a fixed-size shared-memory buffer and pipe signals. GPU runs use BF16 autocasting and CUDA graph replay for inference and gradient computation. Losses and gradient norm are checked before each optimizer step.
 
 ## Checkpoints and benchmarks
 
-`latest.pt` stores the network, optimizer, counters, configuration and metrics. The launcher saves every 500 batches or 90 seconds, whichever comes first, and on a clean stop. Resuming starts fresh games and refills replay. Partially played matches and replay entries are transient. `best.pt` keeps the checkpoint with the highest measured benchmark credit. Logs and weights stay outside Git.
+`latest.pt` stores the network, optimizer, counters, configuration and metrics. The launcher saves every 500 batches by default (2,000 with Turbo), every 90 seconds if sooner, and on a clean stop. Resuming starts fresh games and refills replay. Partially played matches and replay entries are transient. `best.pt` keeps the checkpoint with the highest measured benchmark credit. Logs and weights stay outside Git.
 
 Strategio 4.6 keeps **checkpoint version 3**. Older checkpoint formats are incompatible. Both the trainer and the phone server check the format before loading. On resume, the trainer re-evaluates the saved champion on the longer deals before comparing benchmark scores. Lifetime counts still include earlier games. To start fresh, use a new folder for both programs, for example `-Run .\Training\runs\tactics`.
 
 To measure the Plague against two copies of a fixed saved policy, run `python Training/measure_plague.py --games 250` with the phone engine built and the phone dependencies available. Use `--checkpoint` to select a different weights file and `--simulations 0` to compare against the raw policy on the same deals. The output separates black tiles from the Plague’s territory points. The [historical balance report](../Docs/Plague-balance.md) compares the two modes under earlier rules.
 
-Every 1,000 batches the launcher evaluates the raw policy without tree search on paired test deals, switching seats. The opponent chooses a random legal build from the candidate set. Win credit is 1 for outright victory, 0.5 for shared first and 0 for defeat, including Plague victories. The dashboard reports average credit. This is a simple baseline. Use fresh seeds to check generalization and stronger opponents before drawing conclusions about human play.
+Every 1,000 batches times the chosen search interval the launcher evaluates the raw policy without tree search on paired test deals, switching seats. The opponent chooses a random legal build from the candidate set. Win credit is 1 for outright victory, 0.5 for shared first and 0 for defeat, including Plague victories. The dashboard reports average credit. This is a simple baseline. Once a policy scores 100% it cannot be overtaken on that benchmark. Use fresh seeds and stronger opponents before drawing conclusions about human play.
 
 For a separate benchmark of the latest checkpoint with fresh deals after stopping the trainer, run the following command. This example matches the launcher dimensions.
 
@@ -112,6 +129,7 @@ dotnet run -c Release --project Checks
 dotnet build -c Release Training
 dotnet Training/bin/Release/net8.0/SelfPlay.dll --test
 python Training/test_training.py
+python Training/test_pipeline.py
 python Training/train.py --help
 ```
 

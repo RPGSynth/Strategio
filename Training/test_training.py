@@ -1,5 +1,7 @@
 """Fast bridge and learning checks. Run after building SelfPlay.csproj in Release."""
 from argparse import Namespace
+from copy import deepcopy
+from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
@@ -12,7 +14,7 @@ import torch
 from arena import Arena, row_bytes, sample_board
 from monitor import _Run
 from network import CHECKPOINT_VERSION, Inference, Network
-from train import EVAL_RULES, Replay, resume_champion, update
+from train import CudaUpdate, EVAL_RULES, Replay, resume_champion, search_schedule, update
 
 
 class Tests(unittest.TestCase):
@@ -64,7 +66,7 @@ class Tests(unittest.TestCase):
     def test_rewards(self):
         a = Namespace(actors=4, candidates=4, max_side=8, replay=128)
         replay = Replay(a)
-        info = np.zeros((4, 13))
+        info = np.zeros((4, 14))
         roots = np.zeros((4, row_bytes(a)), dtype=np.uint8)
         pi = np.full((4, 4), .25, dtype=np.float32)
         replay.append(roots, pi, info)
@@ -74,6 +76,80 @@ class Tests(unittest.TestCase):
         replay.append(roots, pi, info)
         np.testing.assert_array_equal(replay.y[:8], [
             [1, -1], [-1, 1], [-1, 1], [1, -1], [0, 0], [0, 0], [-1, -1], [-1, -1]])
+
+    def test_fast_terminal_rewards_only_searched_moves(self):
+        a = Namespace(actors=2, candidates=4, max_side=8, replay=16)
+        replay = Replay(a)
+        roots = np.zeros((2, row_bytes(a)), np.uint8)
+        roots[:, 0] = [41, 52]
+        visits = np.eye(4, dtype=np.float32)[:2]
+        info = np.zeros((2, 14), np.float32)
+        info[:, 0] = [1, 0]
+        replay.append(roots, visits, info)
+
+        # A fast turn only returns one root for display. Actor 0's earlier
+        # search was for seat 1, which won on seat 0's final move.
+        display = np.zeros_like(roots[:1])
+        info[:, :2] = [[0, 2], [1, 0]]
+        replay.append(display, np.zeros_like(visits), info, fast=True)
+        self.assertEqual(replay.count, 1)
+        # Actor 0 then finishes an entirely unsearched game. Actor 1 loses
+        # to the Plague, which supplies the outcome for its pending search.
+        info[:, :2] = [[1, 1], [1, 4]]
+        replay.append(display, np.zeros_like(visits), info, fast=True)
+        self.assertEqual(replay.count, 2)
+        self.assertFalse(any(replay.pending))
+        np.testing.assert_array_equal(replay.x[:2], roots)
+        np.testing.assert_array_equal(replay.pi[:2], visits)
+        np.testing.assert_array_equal(replay.y[:2], [[1, -1], [-1, -1]])
+
+    def test_search_schedule(self):
+        self.assertTrue(all(islice(search_schedule(1, 43), 100)))
+        for interval in (2, 5, 12):
+            schedule = list(islice(search_schedule(interval, 43), interval * 5000))
+            self.assertTrue(schedule[0])
+            self.assertEqual(schedule[:100], list(islice(search_schedule(interval, 43), 100)))
+            gaps = np.diff(np.flatnonzero(schedule))
+            self.assertEqual(set(gaps), {interval - 1, interval, interval + 1})
+            self.assertAlmostEqual(gaps.mean(), interval, delta=.05)
+
+    @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.is_bf16_supported(), "BF16 CUDA required")
+    def test_cuda_update_matches_eager(self):
+        torch.manual_seed(74)
+        torch.set_num_threads(1)
+        a = Namespace(actors=8, candidates=8, max_side=8, min_side=8, sims=3, threads=2, plague_rate=.5)
+        policy = Inference(Network(8, 8), a.actors, row_bytes(a), torch.device("cpu"), False)
+        batches = []
+        with Arena(a, 117) as arena:
+            for reward in ((-1., -1.), (1., -1.), (-1., 1.)):
+                roots, visits, _ = arena.turn(policy)
+                batches.append((torch.from_numpy(roots).cuda(), torch.from_numpy(visits).cuda(),
+                                torch.tensor([reward] * a.actors, device="cuda")))
+
+        eager = Network(8, 8).to("cuda", memory_format=torch.channels_last)
+        captured = deepcopy(eager)
+        reference = torch.optim.AdamW(eager.parameters(), lr=.00065, fused=True)
+        opt = torch.optim.AdamW(captured.parameters(), lr=.00065, fused=True)
+        graph = CudaUpdate(captured, opt, batches[0])
+        self.assertFalse(opt.state)
+        for p, q in zip(eager.parameters(), captured.parameters()):
+            torch.testing.assert_close(p, q, rtol=0, atol=0)
+
+        for step, samples in enumerate(batches, 1):
+            expected = update(eager, reference, samples, True)
+            actual = graph(samples)
+            np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-6)
+            for p, q in zip(eager.parameters(), captured.parameters()):
+                self.assertEqual(opt.state[q]["step"].item(), step)
+                torch.testing.assert_close(p.grad, q.grad)
+                torch.testing.assert_close(p, q)
+
+        x, pi, y = batches[-1]
+        with self.assertRaisesRegex(RuntimeError, "Nonfinite"):
+            graph((x, pi, torch.full_like(y, float("nan"))))
+        for p, q in zip(eager.parameters(), captured.parameters()):
+            self.assertEqual(opt.state[q]["step"].item(), len(batches))
+            torch.testing.assert_close(p, q)
 
     def test_end_to_end(self):
         torch.manual_seed(43)

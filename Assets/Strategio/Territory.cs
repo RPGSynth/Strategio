@@ -11,6 +11,27 @@ namespace Strategio
         // sides. A solid interior has no adjacent empty square.
         enum Zone : byte { Wall, Outside, Pocket, Solid }
 
+        // Scoring is synchronous. Independent search workers can reuse their
+        // own temporary storage, but every published map keeps its own arrays.
+        [ThreadStatic] static Scratch scratch;
+        sealed class Scratch
+        {
+            public readonly Zone[,] Zones;
+            public readonly int[,] Visited;
+            public readonly Cell[] Queue;
+            public readonly HashSet<Cell> Rim = new HashSet<Cell>();
+            public readonly HashSet<Cell> Boundary = new HashSet<Cell>();
+            public readonly int[] Votes;
+
+            public Scratch(int width, int height, int players)
+            {
+                Zones = new Zone[width, height];
+                Visited = new int[width, height];
+                Queue = new Cell[width * height];
+                Votes = new int[players + 1];
+            }
+        }
+
         // Up to 16 players and the Plague can share a region. LCM(1..17)
         // keeps every split exact, including the final comparison on a tie.
         public const long Unit = 12252240;
@@ -40,27 +61,35 @@ namespace Strategio
             Scores = new long[players];
             Enclosed = new bool[w, h];
             Occupied = new bool[w, h];
-            var zone = new Zone[w, h];
-            var queue = new Queue<Cell>();
+            var work = scratch;
+            if (work == null || work.Zones.GetLength(0) < w || work.Zones.GetLength(1) < h || work.Votes.Length <= players)
+                scratch = work = new Scratch(Math.Max(w, work?.Zones.GetLength(0) ?? 0),
+                    Math.Max(h, work?.Zones.GetLength(1) ?? 0), Math.Max(players, Rules.MaxSeats));
+            var zone = work.Zones;
+            var visited = work.Visited;
+            var queue = work.Queue;
+            int tail = 0;
             bool Border(int x, int y) => x == 0 || y == 0 || x == w - 1 || y == h - 1;
             void Flood(int x, int y)
             {
                 if (Occupied[x, y] || zone[x, y] == Zone.Outside) return;
                 zone[x, y] = Zone.Outside;
-                queue.Enqueue(new Cell(x, y));
+                queue[tail++] = new Cell(x, y);
             }
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
                 {
+                    zone[x, y] = Zone.Wall;
+                    visited[x, y] = 0;
                     bool black = seats[x, y] == Plague.Black;
                     if (black) Plagued++;
                     Occupied[x, y] = black || seats[x, y] >= 0;
                     Owner[x, y] = black ? Plague.Black : -1;
                     if (Border(x, y)) Flood(x, y);
                 }
-            while (queue.Count > 0)
+            for (int head = 0; head < tail; head++)
             {
-                Cell p = queue.Dequeue();
+                Cell p = queue[head];
                 foreach (var d in Cell.Sides)
                 {
                     var q = p + d;
@@ -78,12 +107,16 @@ namespace Strategio
                 Owner[x, y] = seat;
                 Scores[seat] += Unit;
             }
+            // If all tiles are exposed and there are no pockets, skip the
+            // region pass completely. Otherwise start at its first column.
+            int firstRegion = w;
             for (int x = 0; x < w; x++)
                 for (int y = 0; y < h; y++)
                 {
                     if (zone[x, y] == Zone.Outside) continue;
                     if (!Occupied[x, y])
                     {
+                        firstRegion = Math.Min(firstRegion, x);
                         zone[x, y] = Zone.Pocket;
                         Enclosed[x, y] = true;
                         continue;
@@ -96,12 +129,14 @@ namespace Strategio
                         if (seats[x, y] >= 0) Award(x, y, seats[x, y]);
                     }
                     else if (Occupied[x - 1, y] && Occupied[x + 1, y] && Occupied[x, y - 1] && Occupied[x, y + 1])
+                    {
+                        firstRegion = Math.Min(firstRegion, x);
                         zone[x, y] = Zone.Solid;
+                    }
                 }
 
-            var visited = new int[w, h];
             int stamp = 0;
-            var rim = new HashSet<Cell>();
+            var rim = work.Rim;
             // Trace only the outer edge, starting at the pocket's leftmost
             // square with the wall on our left. A detached ring can win its
             // own interior, but cannot vote in the surrounding pocket.
@@ -131,23 +166,24 @@ namespace Strategio
                 while (!p.Equals(start) || !left.Equals(west));
             }
 
-            var region = new List<Cell>();
-            var boundary = new HashSet<Cell>();
-            var votes = new int[players + (Plagued > 0 ? 1 : 0)];
-            for (int x = 0; x < w; x++)
+            var boundary = work.Boundary;
+            var votes = work.Votes;
+            int candidates = players + (Plagued > 0 ? 1 : 0);
+            for (int x = firstRegion; x < w; x++)
                 for (int y = 0; y < h; y++)
                 {
                     Zone kind = zone[x, y];
                     if ((kind != Zone.Pocket && kind != Zone.Solid) || visited[x, y] != 0) continue;
-                    region.Clear();
+                    // Visit each square once. The queue retains the full
+                    // region in traversal order for the scoring pass below.
+                    tail = 0;
                     boundary.Clear();
-                    Array.Clear(votes, 0, votes.Length);
-                    queue.Enqueue(new Cell(x, y));
+                    Array.Clear(votes, 0, candidates);
+                    queue[tail++] = new Cell(x, y);
                     visited[x, y] = ++stamp;
-                    while (queue.Count > 0)
+                    for (int head = 0; head < tail; head++)
                     {
-                        var p = queue.Dequeue();
-                        region.Add(p);
+                        var p = queue[head];
                         foreach (var d in Cell.Sides)
                         {
                             var q = p + d;
@@ -160,22 +196,22 @@ namespace Strategio
                             {
                                 if (visited[q.x, q.y] != 0) continue;
                                 visited[q.x, q.y] = stamp;
-                                queue.Enqueue(q);
+                                queue[tail++] = q;
                             }
                             else if (Occupied[q.x, q.y]) boundary.Add(q);
                         }
                     }
-                    if (kind == Zone.Pocket) TraceRim(region[0]);
+                    if (kind == Zone.Pocket) TraceRim(queue[0]);
                     foreach (var p in kind == Zone.Pocket ? rim : boundary)
                     {
                         int voter = seats[p.x, p.y];
                         votes[voter == Plague.Black ? players : voter]++;
                     }
                     int best = 0;
-                    foreach (int count in votes) best = Math.Max(best, count);
+                    for (int i = 0; i < candidates; i++) best = Math.Max(best, votes[i]);
                     if (best == 0) continue;
                     int leaders = 0, mask = 0, leader = -1;
-                    for (int i = 0; i < votes.Length; i++)
+                    for (int i = 0; i < candidates; i++)
                         if (votes[i] == best)
                         {
                             leaders++;
@@ -193,8 +229,9 @@ namespace Strategio
                             int seat = seats[p.x, p.y];
                             if (seat >= 0 && votes[seat] == best) Award(p.x, p.y, seat);
                         }
-                    foreach (var p in region)
+                    for (int index = 0; index < tail; index++)
                     {
+                        var p = queue[index];
                         int seat = seats[p.x, p.y];
                         if (seat == Plague.Black) continue;
                         if (seat >= 0)

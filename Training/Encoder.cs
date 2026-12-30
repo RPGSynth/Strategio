@@ -97,6 +97,12 @@ static class Encoder
         g[95] = 0;
         short* actions = (short*)(g + Globals);
         byte* board = (byte*)(actions + k * ActionShorts);
+        // Pack the three neighbor counts into five bits each. An action
+        // touches at most 5 * 4 neighbors, so additions cannot carry between
+        // the fields. A zero border also handles corners and diagonals.
+        int pitch = w + 2;
+        ushort* colors = stackalloc ushort[pitch * (h + 2)];
+        new Span<ushort>(colors, pitch * (h + 2)).Clear();
         int newestId = 0, newestIndex = 0;
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
@@ -111,6 +117,7 @@ static class Encoder
                         newestId = id;
                         newestIndex = 1 + x + w * y;
                     }
+                    colors[(y + 1) * pitch + x + 1] = (ushort)(seat == me ? 1 : seat == other ? 32 : 1024);
                     a[seat == Plague.Black ? 3 : seat == me ? 1 : 2] = 1;
                     if (game.Fortified(id)) a[8] = 1;
                     a[9] = (byte)game.SizeOf(id);
@@ -129,6 +136,7 @@ static class Encoder
         g[20] = game.PendingBreach is Cell wall ? (1 + wall.x + w * wall.y) / (float)(w * h) : 0;
 
         Span<Cell> cells = stackalloc Cell[5];
+        var bag = game.Bag;
         for (int i = 0; i < node.Count; i++)
         {
             short* a = actions + i * ActionShorts;
@@ -139,11 +147,12 @@ static class Encoder
             // at 29 identifies black pieces, whose tactics never incur a skip.
             a[6 + (move.Kind == 4 ? 1 : move.Kind)] = 1;
             if (move.Kind == 4) a[23] = 1;
-            a[10] = (short)move.Cost(game);
+            var shape = bag[move.Slot];
+            a[10] = (short)shape.Cells.Length;
             a[11] = (short)count;
             a[12] = (short)move.X;
             a[13] = (short)move.Y;
-            a[14] = (short)TypeOf(game.Bag[move.Slot]);
+            a[14] = (short)TypeOf(shape);
             if (move.Kind is 1 or 2 or 4)
             {
                 int targetId = game.PieceId[move.TargetX, move.TargetY];
@@ -158,26 +167,22 @@ static class Encoder
                 a[29] = (short)(targetId < 0 ? 1 : 0);
                 a[30] = (short)target.Count;
             }
+            int adjacent = 0, diagonal = 0;
             for (int j = 0; j < count; j++)
             {
                 var p = cells[j];
                 a[j] = (short)(1 + p.x + side * p.y);
-                if (game.Map.Enclosed[p.x, p.y]) a[15]++;
+                if (map.Enclosed[p.x, p.y]) a[15]++;
                 if (p.x == 0 || p.y == 0 || p.x == w - 1 || p.y == h - 1) a[16]++;
-                foreach (var d in Cell.Sides)
-                {
-                    var q = p + d;
-                    if (!q.Inside(w, h)) continue;
-                    int neighbor = game.Board[q.x, q.y];
-                    if (neighbor == me) a[17]++;
-                    if (neighbor == other) a[18]++;
-                    if (neighbor == Plague.Black) a[19]++;
-                    q += new Cell(-d.y, d.x);
-                    if (!q.Inside(w, h)) continue;
-                    if (game.Board[q.x, q.y] == me) a[20]++;
-                    if (game.Board[q.x, q.y] == other) a[21]++;
-                }
+                ushort* q = colors + (p.y + 1) * pitch + p.x + 1;
+                adjacent += q[-1] + q[1] + q[-pitch] + q[pitch];
+                diagonal += q[-pitch - 1] + q[-pitch + 1] + q[pitch - 1] + q[pitch + 1];
             }
+            a[17] = (short)(adjacent & 31);
+            a[18] = (short)((adjacent >> 5) & 31);
+            a[19] = (short)(adjacent >> 10);
+            a[20] = (short)(diagonal & 31);
+            a[21] = (short)((diagonal >> 5) & 31);
         }
     }
 }
