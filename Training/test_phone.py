@@ -9,7 +9,16 @@ from unittest.mock import patch
 import torch
 
 from network import CHECKPOINT_VERSION, Network
-from phone import Table
+from phone import QUICK_TUNNEL, Table
+
+
+class TunnelTests(unittest.TestCase):
+    def test_quick_tunnel_names(self):
+        for zone in ("", ".z1", ".z12"):
+            address = f"https://test-game{zone}.trycloudflare.com"
+            self.assertEqual(QUICK_TUNNEL.search(f"INF |  {address}  |")[0], address)
+        self.assertIsNone(QUICK_TUNNEL.search("https://test-game.trycloudflare.com.example.org"))
+        self.assertIsNone(QUICK_TUNNEL.search("https://trycloudflare.com"))
 
 
 class PhoneTests(unittest.TestCase):

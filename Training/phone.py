@@ -25,6 +25,8 @@ STATIC = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/cs
 CANDIDATES = 24
 SIMULATIONS = 16
 SIDE = 20
+# Cloudflared can add a numbered zone between the random name and the domain.
+QUICK_TUNNEL = re.compile(r"https://[a-z0-9-]+(?:\.z[0-9]+)?\.trycloudflare\.com(?=\s|$)")
 
 
 class Problem(Exception):
@@ -259,7 +261,7 @@ def open_link(exe, local, folder, key):
             for line in child.stdout:
                 log.write(line)
                 log.flush()
-                match = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com\b", line)
+                match = QUICK_TUNNEL.search(line)
                 if match and not link.exists():
                     link.write_text(match[0]+"/#"+key, encoding="ascii")
     threading.Thread(target=watch, daemon=True).start()
