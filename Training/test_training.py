@@ -23,10 +23,14 @@ class Tests(unittest.TestCase):
             path = Path(folder) / "old.pt"
             source = Network(8, 4)
             dest = Network(8, 4)
+            fresh_value_head = deepcopy(dest.value.state_dict())
             torch.save(dict(version=3, counts=dict(step=51), model=source.state_dict()), path)
             original = path.read_bytes()
             self.assertEqual(import_v3_weights(dest, path), 51)
+            torch.testing.assert_close(dest.value.state_dict(), fresh_value_head)
             for key, tensor in source.state_dict().items():
+                if key.startswith("value."):
+                    continue
                 expected = tensor.clone()
                 if key == "context.0.weight":
                     expected[:, [29, 95]] = 0
@@ -180,7 +184,23 @@ class Tests(unittest.TestCase):
         info[:, 1] = [1, 2, 3, 4]
         replay.append(roots, pi, info)
         np.testing.assert_array_equal(replay.y[:8], [
-            [1, -1], [-1, 1], [-1, 1], [1, -1], [0, 0], [0, 0], [-1, -1], [-1, -1]])
+            [1, -1], [-1, 1], [-1, 1], [1, -1], [0, 0], [0, 0], [-2, -2], [-2, -2]])
+
+    @torch.inference_mode()
+    def test_plague_predictions_can_reach_below_an_ordinary_loss(self):
+        a = Namespace(candidates=4, max_side=8)
+        net = Network(a.max_side, a.candidates).eval()
+        obs = torch.zeros((2, row_bytes(a)), dtype=torch.uint8)
+        obs[:, 384 + 64*a.candidates::12] = 1
+        obs[1, :384].view(torch.float32)[0] = 1  # Same board, Plague enabled.
+        head = net.value[-2]
+        head.weight.zero_()
+        for raw, expected in (
+                ([-10., 10.], [[-1., 1.], [-2., 1.]]),
+                ([0., -10.], [[0., -1.], [0., -2.]])):
+            head.bias.copy_(torch.tensor(raw))
+            _, values = net(obs)
+            torch.testing.assert_close(values, torch.tensor(expected))
 
     def test_reject_partial_or_invalid_search_batches_atomically(self):
         a = Namespace(actors=2, candidates=4, max_side=8, replay=16)
@@ -224,7 +244,7 @@ class Tests(unittest.TestCase):
         np.testing.assert_array_equal(replay.x[:6, 0], [11, 12, 13, 21, 22, 23])
         np.testing.assert_array_equal(replay.pi[:6], targets[[0, 2, 1, 1, 3, 0]])
         np.testing.assert_array_equal(replay.y[:6], [
-            [1, -1], [-1, 1], [-1, 1], [-1, -1], [-1, -1], [-1, -1]])
+            [1, -1], [-1, 1], [-1, 1], [-2, -2], [-2, -2], [-2, -2]])
 
     @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.is_bf16_supported(), "BF16 CUDA required")
     def test_cuda_update_matches_eager(self):
@@ -234,7 +254,7 @@ class Tests(unittest.TestCase):
         policy = Inference(Network(8, 8), a.actors, row_bytes(a), torch.device("cpu"), False)
         batches = []
         with Arena(a, 117) as arena:
-            for reward in ((-1., -1.), (1., -1.), (-1., 1.)):
+            for reward in ((-2., -2.), (1., -1.), (-1., 1.)):
                 roots, visits, _ = arena.turn(policy)
                 batches.append((torch.from_numpy(roots).cuda(), torch.from_numpy(visits).cuda(),
                                 torch.tensor([reward] * a.actors, device="cuda")))

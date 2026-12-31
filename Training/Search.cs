@@ -2,13 +2,13 @@ using Strategio;
 
 namespace SelfPlay;
 
-// Each seat has its own return. A Plague victory gives BOTH players -1,
-// and the last player of a round can open the next one.
+// Match train.py RETURNS. Both players prefer losing to a rival (-1)
+// over letting the Plague win (-2), even when it ties the top score.
 readonly record struct Values(float Zero, float One)
 {
     public static Values Terminal(Match game)
     {
-        if (game.PlagueWins) return new(-1, -1);
+        if (game.PlagueWins) return new(-2, -2);
         int score = game.Map.Scores[0].CompareTo(game.Map.Scores[1]);
         return new(score, -score);
     }

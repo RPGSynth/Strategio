@@ -385,7 +385,7 @@ static class WorkerTests
             bool lost = plague && game.Map.Scores.Max() <= game.Map.PlagueScore;
             var terminal = new Node(game, k, rng);
             terminal.Evaluate(null);
-            Check(terminal.Estimate == (lost ? new Values(-1, -1) : new Values(sign, -sign)) &&
+            Check(terminal.Estimate == (lost ? new Values(-2, -2) : new Values(sign, -sign)) &&
                 terminal.Priors.IsEmpty, "terminal leaf ignores predictions and scores both seats exactly");
             if (lost && game.Map.Scores.Sum() > game.Map.PlagueScore) leaderLosses++;
             if (lost) losses++;

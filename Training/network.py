@@ -3,7 +3,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-CHECKPOINT_VERSION = 4  # Opener identity retired, current attack permission added.
+CHECKPOINT_VERSION = 5  # Plague defeats have a distinct value below an ordinary loss.
+PLAGUE_LOSS = -2.0
 
 
 class Block(nn.Module):
@@ -51,6 +52,9 @@ class Network(nn.Module):
         pooled = x.sum((2, 3), dtype=torch.float32) / mask.sum((2, 3)).clamp_min(1)
         shared = self.condition(torch.cat((pooled, context.float()), 1))
         value = self.value(shared).float()
+        # Input 0 is the public Plague toggle. Extend only the negative
+        # range in those games, keeping neutral at zero and Classic unchanged.
+        value = torch.where((g[:, :1] > 0) & (value < 0), value * -PLAGUE_LOSS, value)
         flat = x.permute(0, 2, 3, 1).reshape(n, -1, 32)
         # Gather the two footprints separately. Adjacent black shapes can be
         # different targets even when a new placement touches both.

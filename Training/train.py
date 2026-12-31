@@ -13,11 +13,13 @@ import numpy as np
 import torch
 
 from arena import Arena, PipelinedArena, WORKER, row_bytes, sample_board
-from network import CHECKPOINT_VERSION, Network, Inference
+from network import CHECKPOINT_VERSION, PLAGUE_LOSS, Network, Inference
 import monitor
 
 GAME_RULES = 13
 TRAINING_MODE = "alphazero"
+# Match Values.Terminal in Search.cs. Index by the simulator result code.
+RETURNS = (None, (1, -1), (-1, 1), (0, 0), (PLAGUE_LOSS, PLAGUE_LOSS))
 
 
 def arguments():
@@ -88,7 +90,7 @@ class Replay:
             labelled += bool(episode)
             result = int(info[i, 1])
             # 1/2 = seat 0/1 wins, 3 = shared human victory, 4 = Plague.
-            payoff = (None, (1, -1), (-1, 1), (0, 0), (-1, -1))[result]
+            payoff = RETURNS[result]
             for x, pi, seat in episode:
                 self.x[self.pos] = x
                 self.pi[self.pos] = pi
@@ -191,6 +193,10 @@ def import_v3_weights(model, path):
     # Remove the old signal and make the new permission start neutral.
     # A fresh optimizer ensures old momentum cannot affect either column.
     weights["context.0.weight"][:, [29, 95]] = 0
+    # The legacy value head was trained to treat both kinds of losses alike.
+    for key, tensor in model.state_dict().items():
+        if key.startswith("value."):
+            weights[key] = tensor
     if not all(torch.isfinite(t).all() for t in weights.values()):
         raise ValueError("Invalid source weights")
     model.load_state_dict(weights)
@@ -258,7 +264,7 @@ def train(a):
     params = {k: v for k, v in vars(a).items() if k not in ("run", "init_from")}
     if source_step is not None:
         params["source_step"] = source_step
-    params.update(training_mode=TRAINING_MODE, search_every=1)
+    params.update(training_mode=TRAINING_MODE, search_every=1, plague_loss=PLAGUE_LOSS)
     (a.run / "config.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
     (a.run / "pid").write_text(str(os.getpid()))
     server = None
