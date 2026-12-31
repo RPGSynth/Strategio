@@ -88,13 +88,15 @@ static class Encoder
         g[26] = g[16] - g[23];
         g[27] = game.Remaining / unit;
         g[28] = game.Turn % 2;
-        g[29] = me == game.OpeningSeat ? 1 : 0;
+        // Retired opener identity. Keep this slot zero even on reused rows.
+        g[29] = 0;
         g[30] = game.Round / (float)game.Setup.Deal;
         g[31] = (w * h - game.Filled - map.Plagued) / (float)(w * h);
         for (int i = 0; i < deal.Length; i++) g[74 + i] = deal[i];
 
-        // Keep the retired siege input reserved for version 3 checkpoints.
-        g[95] = 0;
+        // A public rule of the current position. Individual targets and
+        // skip costs are still checked when generating the legal actions.
+        g[95] = game.CanAttackPlayers ? 1 : 0;
         short* actions = (short*)(g + Globals);
         byte* board = (byte*)(actions + k * ActionShorts);
         // Pack the three neighbor counts into five bits each. An action

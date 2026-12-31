@@ -250,7 +250,7 @@ public static class Actions
                     bool shield = m.Fortified(id);
                     int owner = m.Board[q.x, q.y];
                     bool black = owner == Plague.Black;
-                    if (owner != seat && m.SizeOf(id) <= n)
+                    if (owner != seat && (black || m.CanAttackPlayers) && m.SizeOf(id) <= n)
                     {
                         Sample(samples, totals, quota, black ? 2 : 0, move with { Kind = 1, TargetX = q.x, TargetY = q.y }, rng);
                         if (shield && m.CanPierceTarget(q))

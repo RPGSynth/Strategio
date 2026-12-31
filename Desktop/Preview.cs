@@ -12,9 +12,9 @@ namespace Strategio
             Directory.CreateDirectory(folder);
             using var r = new Renderer(IntPtr.Zero);
             var app = new Table(r.Canvas) { Seed = 312 };
-            void Render(string name = "", string key = "", int x = 0, int y = 0, bool click = false, string text = "")
+            void Render(string name = "", string key = "", int x = 0, int y = 0, bool click = false, string text = "", bool rightClick = false)
             {
-                app.Frame(1600, 900, 2, new InputFrame { X = x, Y = y, Key = key, Click = click, Text = text });
+                app.Frame(1600, 900, 2, new InputFrame { X = x, Y = y, Key = key, Click = click, RightClick = rightClick, Text = text });
                 if (name == "") return;
                 r.Render(1600, 900);
                 r.Capture(Path.Combine(folder, name + ".png"));
@@ -315,7 +315,16 @@ namespace Strategio
             // The second player opens round two and shields their own piece.
             duel = app.Game;
             BuildNext(0);
+            // An opponent is present but neither the button, keyboard nor
+            // direct targeting should start an attack in the opening round.
+            Render("OpeningRound", "", 1299, 755, true);
+            if (app.Pointer) throw new InvalidOperationException("Round-one siege button enabled in Classic.");
+            Render("", "X");
+            Cell rival = duel.PieceCells(duel.LastPlaced)[0];
+            Render("OpeningRival", "", X(rival.x), Y(rival.y), rightClick: true);
             BuildNext(128);
+            Render("", "", 1299, 755);
+            if (!app.Pointer) throw new InvalidOperationException("Round-two siege button disabled in Classic.");
             opening = duel.LastPlaced;
             target = duel.PieceCells(opening)[0];
             if (duel.Board[target.x, target.y] != duel.Seat || duel.TacticSkipCost(target) != 0)

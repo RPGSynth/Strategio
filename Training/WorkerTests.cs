@@ -26,9 +26,6 @@ static class WorkerTests
             "conversion splits the target");
 
         var node = new Node(game, k, new Random(17));
-        int slot = Enumerable.Range(0, game.Bag.Count).First(i => game.Bag[i].Cells.Length == 1);
-        var anchor = tip + wall;
-        node.Choices[0] = new Choice(slot, 0, anchor.x, anchor.y, 1, tip.x, tip.y);
         byte* row = stackalloc byte[Encoder.Bytes(side, k)];
         Encoder.Write(row, side, game, node, deal);
         float* globals = (float*)row;
@@ -36,13 +33,24 @@ static class WorkerTests
             "converted square is newest, no breach pending");
         short* attack = (short*)((float*)row + Encoder.Globals);
         byte* board = (byte*)(attack + k * Encoder.ActionShorts);
-        Check(attack[24] == 1 + tip.x + side * tip.y && attack[25] == 0 && attack[30] == 1,
-            "only the chosen fragment is encoded as the attack target");
         Check(board[Encoder.Planes * (1 + side) + 9] == 3 &&
             board[Encoder.Planes * (wall.x + side * wall.y) + 3] == 1, "fragment size and converted tile observation");
+        var anchor = tip + wall;
+        int One() => Enumerable.Range(0, game.Bag.Count).First(i => game.Bag[i].Cells.Length == 1);
+        Check(!new Choice(One(), 0, anchor.x, anchor.y, 1, tip.x, tip.y).Apply(game),
+            "a newly split rival piece is safe through the opening round");
+        game.Select((One() + 1) % game.Bag.Count);
+        Check(game.Pass() && game.Round == 2 && game.Seat == 1 &&
+            game.PieceId[tip.x, tip.y] == single && game.SizeOf(group) == 2,
+            "next conversion shortens the other fragment before round two");
+        node = new Node(game, k, new Random(17));
+        node.Choices[0] = new Choice(One(), 0, anchor.x, anchor.y, 1, tip.x, tip.y);
+        Encoder.Write(row, side, game, node, deal);
+        Check(attack[24] == 1 + tip.x + side * tip.y && attack[25] == 0 && attack[30] == 1,
+            "only the chosen fragment is encoded as the attack target");
         var fork = game.Fork();
-        Check(node.Choices[0].Apply(fork) && fork.TileCount(0) == 3 && fork.SizeOf(group) == 3 &&
-            game.TileCount(0) == 4 && game.PieceId[tip.x, tip.y] == single, "independent fragment attack in search");
+        Check(node.Choices[0].Apply(fork) && fork.TileCount(0) == 2 && fork.SizeOf(group) == 2 &&
+            game.TileCount(0) == 3 && game.PieceId[tip.x, tip.y] == single, "independent fragment attack in search");
 
         // The same deal can seal three corner tiles with a single W piece.
         // Reinforce it just before the Plague tries to break out.
@@ -64,7 +72,7 @@ static class WorkerTests
         Check(fork.Pass() && fork.LastConversions.Contains(breach) && game.Board[breach.x, breach.y] == 1,
             "the same wall square is converted if the Plague stays enclosed");
         Encoder.Write(row, side, fork, new Node(fork, k, new Random(17)), deal);
-        Check(globals[20] == 0 && globals[95] == 0, "breach input clears after conversion");
+        Check(globals[20] == 0, "breach input clears after conversion");
     }
 
     static void CheckAutomaticDeals()
@@ -257,7 +265,9 @@ static class WorkerTests
                 Check(globals[13] == (newestId < 0 ? Position(game.PieceCells(newestId).Single()) : 0) &&
                     globals[20] == (game.PendingBreach is Cell wall ? Position(wall) : 0),
                     "Plague history uses the actual board dimensions");
-                Check(globals[95] == 0, "reserved siege input");
+                Check(globals[29] == 0, "the policy never receives the original opener identity");
+                Check(globals[95] == (game.Round > 1 && !game.FinalRound ? 1 : 0),
+                    "the policy sees when attacking players is allowed");
                 Check(game.ProjectedGrowth == (plague ? game.Remaining - 1 : 0), "one growth attempt per future duel slot");
                 Check(globals[6] == (game.SingleFallback ? 1 : 0), "fallback flag");
                 for (int x = 0; x < side; x++)
@@ -305,6 +315,8 @@ static class WorkerTests
                     if (move.Kind is 1 or 2 or 4)
                     {
                         int id = game.PieceId[move.TargetX, move.TargetY];
+                        Check(game.Round != 1 || move.Kind == 2 || id < 0,
+                            "no opening attack, shield break or pierce against a rival");
                         var target = game.PieceCells(id);
                         bool breached = conversions.Any(p => game.PieceId[p.x, p.y] == id) ||
                             branch.LastShieldBreaks.Any(p => game.PieceId[p.x, p.y] == id);

@@ -16,7 +16,7 @@ from arena import Arena, PipelinedArena, WORKER, row_bytes, sample_board
 from network import CHECKPOINT_VERSION, Network, Inference
 import monitor
 
-GAME_RULES = 12
+GAME_RULES = 13
 TRAINING_MODE = "alphazero"
 
 
@@ -43,7 +43,9 @@ def arguments():
     p.add_argument("--log-every", type=int, default=50)
     p.add_argument("--cpu", action="store_true")
     p.add_argument("--no-graph", action="store_true")
-    p.add_argument("--resume", action="store_true")
+    start = p.add_mutually_exclusive_group()
+    start.add_argument("--resume", action="store_true")
+    start.add_argument("--init-from", type=Path, help="Start a new run from version 3 weights, discarding the opener input and optimizer history")
     a = p.parse_args()
     if not 4 <= a.min_side <= a.max_side <= 64 or (a.plague_rate > 0 and a.max_side < 8):
         p.error("Valid board sides are 4..64. Plague needs a maximum of at least 8.")
@@ -180,6 +182,21 @@ def replace(src, dest):
             time.sleep(.025)
 
 
+def import_v3_weights(model, path):
+    """Transfer only the compatible parts of a pre-opening-rule model."""
+    data = torch.load(path, map_location="cpu", weights_only=True)
+    if data["version"] != 3:
+        raise ValueError("--init-from requires a version 3 checkpoint. Use --resume for the current format.")
+    weights = data["model"]
+    # Remove the old signal and make the new permission start neutral.
+    # A fresh optimizer ensures old momentum cannot affect either column.
+    weights["context.0.weight"][:, [29, 95]] = 0
+    if not all(torch.isfinite(t).all() for t in weights.values()):
+        raise ValueError("Invalid source weights")
+    model.load_state_dict(weights)
+    return data["counts"]["step"]
+
+
 def train(a):
     device = torch.device("cuda" if torch.cuda.is_available() and not a.cpu else "cpu")
     gpu = device.type == "cuda"
@@ -197,16 +214,18 @@ def train(a):
     counts = dict.fromkeys(keys, 0)
     prior_time = 0
     metrics = {}
+    source_step = None
     if a.resume:
         saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
         if saved["version"] != CHECKPOINT_VERSION:
-            raise ValueError("This checkpoint is incompatible with the current tactics. Use a new --run directory.")
+            raise ValueError("Incompatible checkpoint. To import version 3 weights, use --init-from with a new --run directory.")
         model.load_state_dict(saved["model"])
         opt.load_state_dict(saved["optimizer"])
         for group in opt.param_groups:
             group.update(lr=a.lr, fused=gpu)
         counts = saved["counts"].copy()
         prior_time = saved["elapsed"]
+        source_step = saved.get("config", {}).get("source_step")
         # Retain learning statistics from older runs without carrying over match results.
         metrics = {k: v for k, v in saved["metrics"].items()
                    if k in ("policy_loss", "value_loss", "entropy", "search_depth")}
@@ -215,6 +234,9 @@ def train(a):
         np.random.seed((a.seed + counts["step"]) % 2**32)
     elif log.exists() or checkpoint.exists():
         raise FileExistsError("Use --resume or give --run a new directory.")
+    elif a.init_from:
+        source_step = import_v3_weights(model, a.init_from)
+        print(f"Imported weights from step {source_step}. Starting new counters and optimizer.", flush=True)
     print(f"{label} | {sum(p.numel() for p in model.parameters()):,} parameters | {a.run}", flush=True)
     use_graph = not a.no_graph and gpu
     # Both seats search with the learner itself. AdamW updates the same tensors
@@ -233,7 +255,9 @@ def train(a):
 
     signal.signal(signal.SIGINT, interrupt)
     signal.signal(signal.SIGTERM, interrupt)
-    params = {k: v for k, v in vars(a).items() if k != "run"}
+    params = {k: v for k, v in vars(a).items() if k not in ("run", "init_from")}
+    if source_step is not None:
+        params["source_step"] = source_step
     params.update(training_mode=TRAINING_MODE, search_every=1)
     (a.run / "config.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
     (a.run / "pid").write_text(str(os.getpid()))

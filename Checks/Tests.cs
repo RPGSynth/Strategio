@@ -80,7 +80,7 @@ static partial class Tests
         int turn = m.Turn, tray = m.Bag.Count, id = m.PieceId[target.x, target.y];
         var anchor = Beside(m, target);
         bool shield = m.Fortified(id);
-        Check(m.FinalRound && m.CanAct && !m.CanUseTactics && !m.CanPierce && !m.CanScout && !m.CanPass &&
+        Check(m.FinalRound && m.CanAct && !m.CanUseTactics && !m.CanAttackPlayers && !m.CanPierce && !m.CanScout && !m.CanPass &&
             m.Footprint.Cells.Length >= m.SizeOf(id) && m.CanPlace(anchor), "Final turn requires a legal build");
         Check(m.TargetError(target, false) != null && m.TargetError(target, true) != null &&
             m.TacticError(anchor, target, false) != null && m.TacticError(anchor, target, true) != null &&
@@ -90,29 +90,72 @@ static partial class Tests
             m.Fortified(id) == shield && m.CanPlace(anchor), "Rejected final tactics preserve target, hand and turn");
     }
 
+    static void OpeningRound()
+    {
+        var target = new Cell(7, 7);
+        var anchor = new Cell(7, 8);
+        foreach (int players in Enumerable.Range(2, 15))
+        {
+            int opener = players - 1;
+            var m = new Match(new Rules { Width = 25, Height = 25, Players = players, Rounds = 5, PlagueEnabled = false }, 13, opener);
+            Pick(m, 1);
+            Check(!m.CanAttackPlayers && m.Place(target), "The opening player builds first");
+            while (m.Round == 1)
+            {
+                Pick(m, 1);
+                var before = m.Fork();
+                Check(m.Seat != opener && m.CanUseTactics && m.CanPlace(anchor) && !m.CanAttackPlayers &&
+                    !m.CanPierce && !m.CanPierceTarget(target) && m.TargetError(target, false) != null &&
+                    m.TacticError(anchor, target, false) != null && !m.Siege(target, anchor) &&
+                    !m.Siege(target, anchor, pierce: true) && SamePosition(before, m),
+                    "Every rival's opening attack is rejected without changing the game");
+                Pick(m, 2);
+                Check(m.Pass(), "Opening pass remains legal");
+            }
+            Pick(m, 1);
+            int attacker = m.Seat;
+            Check(m.Round == 2 && attacker != opener && m.CanAttackPlayers && m.CanPierce &&
+                m.TargetError(target, false) == null && m.Siege(target, anchor) &&
+                m.TileCount(opener) == 0 && m.TileCount(attacker) == 1 && m.SkipCount(attacker) == 1,
+                "The first player of round two can attack and must skip their next turn");
+        }
+    }
+
     static void Combat()
     {
         var a = new Cell(7, 7);
         var b = new Cell(7, 8);
         var c = new Cell(8, 7);
         Match Fresh(int n = 2) => new Match(new Rules { Width = 25, Height = 25, Players = n, Rounds = 25, PlagueEnabled = false }, 13);
-        var m = Fresh();
+        // BA AB BA. After the opening passes, A builds and B attacks
+        // at the end of round two, paying the skip immediately.
+        Match AfterOpening()
+        {
+            var game = new Match(new Rules { Width = 25, Height = 25, Players = 2, Rounds = 25, PlagueEnabled = false }, 13, 1);
+            for (int i = 0; i < 2; i++)
+            {
+                Pick(game, 2);
+                Check(game.Pass(), "Keep the singleton and five-tile pieces for combat");
+            }
+            return game;
+        }
+        var m = AfterOpening();
         Pick(m, 1);
         Check(m.Place(a), "Place single tile");
         Pick(m, 1);
         Check(!m.Siege(a, new Cell(8, 8)) && !m.Siege(a, a) && !m.Siege(a, new Cell(-1, 0)) &&
-            !m.Fortify(a, b) && m.Turn == 1 && m.Filled == 1 && m.Bag.Count == 25,
+            !m.Fortify(a, b) && m.Turn == 3 && m.Filled == 1 && m.Bag.Count == 24,
             "Reject diagonal, overlap, off-board placement and fortifying a rival without spending a piece");
-        Check(m.CanPierce && !m.Siege(a, b, pierce: true) && m.Turn == 1, "An ordinary target cannot be pierced");
+        Check(m.CanPierce && !m.Siege(a, b, pierce: true) && m.Turn == 3, "An ordinary target cannot be pierced");
         var beforeSiege = m.Fork();
         Check(m.Siege(a, b) && m.Board[a.x, a.y] == -1 && m.Board[b.x, b.y] == 1 &&
             m.Filled == 1 && m.TileCount(1) == 1, "Siege places the selected shape and removes the target");
-        Check(m.Turn == 3 && m.LastActionTurn == 2 && m.Seat == 0 && m.LastSkipped.SequenceEqual(new[] { 1 }) &&
-            !m.SkipsNext(1) && m.Tray(1).Count == 24, "Back-to-back turn skipped without spending a second shape");
-        Check(beforeSiege.Turn == 1 && beforeSiege.TileCount(0) == 1 && beforeSiege.Bag.Count == 25 &&
-            beforeSiege.Place(b) && beforeSiege.Turn == 2 && m.Turn == 3 && m.TileCount(0) == 0,
+        Check(m.Turn == 5 && m.LastActionTurn == 4 && m.Seat == 0 && m.LastSkipped.SequenceEqual(new[] { 1 }) &&
+            !m.SkipsNext(1) && m.Tray(1).Count == 23, "Back-to-back turn skipped without spending a second shape");
+        Check(beforeSiege.Turn == 3 && beforeSiege.TileCount(0) == 1 && beforeSiege.Bag.Count == 24 &&
+            beforeSiege.Place(b) && beforeSiege.Turn == 4 && m.Turn == 5 && m.TileCount(0) == 0,
             "An alternative build in a search branch cannot change the confirmed siege");
-        m = Fresh();
+        m = AfterOpening();
         Pick(m, 1);
         Check(m.Place(a), "Build a target for repeated sieges");
         foreach (var side in Cell.Sides)
@@ -125,15 +168,15 @@ static partial class Tests
             Pick(m, 1);
             Check(m.Siege(a, a + side), "Siege available beyond three attacks");
         }
-        Check(m.Filled == 4 && m.TileCount(1) == 4 && m.Tray(1).Count == 21, "Four attacks spend four shapes");
+        Check(m.Filled == 4 && m.TileCount(1) == 4 && m.Tray(1).Count == 20, "Four attacks spend four shapes");
 
-        m = Fresh();
+        m = AfterOpening();
         Pick(m, 5);
         var end = m.Hand.Cells.OrderByDescending(p => p.x).First() + a;
         var start = m.Hand.Cells.OrderBy(p => p.x).First() + a;
         Check(m.Place(a), "Place a five-tile target");
         Pick(m, 1);
-        Check(!m.Siege(end, end + new Cell(1, 0)) && m.Turn == 1, "One tile cannot remove a five-tile piece");
+        Check(!m.Siege(end, end + new Cell(1, 0)) && m.Turn == 3, "One tile cannot remove a five-tile piece");
         Pick(m, 5);
         var left = m.Hand.Cells.OrderBy(p => p.x).First();
         var adjacent = new Cell(end.x + 1, end.y - left.y);
@@ -211,14 +254,15 @@ static partial class Tests
             "Both skipped turns happen without losing any additional shapes");
 
         m = new Match(m.Setup, 1);
+        Check(m.Pass() && m.Pass() && m.Pass() && m.Seat == 1, "Reach BCA then CAB");
         Pick(m, 1);
         Check(m.Place(a) && m.Pass(), "Set up an end-of-round attack");
         Pick(m, 1);
-        Check(m.Siege(a, b) && m.Round == 2 && m.Seat == 1 && m.SkipsNext(2),
+        Check(m.Siege(a, b) && m.Round == 3 && m.Seat == 2 && m.SkipsNext(0),
             "An attack at the round boundary still costs the next turn");
         Pick(m, 1);
-        Check(m.Siege(b, a) && m.Seat == 0 && m.LastSkipped.SequenceEqual(new[] { 2 }) &&
-            m.SkipsNext(1) && m.TileCount(2) == 0, "A counterattack leaves both attackers paying their skips");
+        Check(m.Siege(b, a) && m.Seat == 1 && m.LastSkipped.SequenceEqual(new[] { 0 }) &&
+            m.SkipsNext(2) && m.TileCount(0) == 0, "A counterattack leaves both attackers paying their skips");
 
         m = Fresh();
         Check(!m.Reveal && m.Scout() && m.Reveal && m.Turn == 1 && m.Tray(0).Count == 24, "Scout costs a shape");
@@ -596,7 +640,7 @@ static partial class Tests
         if (args.Contains("--geometry")) { GeometryBalance.Run(args.Contains("--holdout"), args.Contains("--extended")); return; }
         if (args.Contains("--plague")) { PlagueSimulation.Run(args.Contains("--holdout"), args.Contains("--longest")); return; }
         if (args.Contains("--balance")) { Balance.Run(args.Contains("--compare"), args.Contains("--holdout")); return; }
-        Score(); BlackTerritory(); AdjacentTerritory(); Combat(); ConsecutiveAttacks();
+        Score(); BlackTerritory(); AdjacentTerritory(); OpeningRound(); Combat(); ConsecutiveAttacks();
         Outbreaks(); Forks(); UI(); DesktopGuards(); Exploits(); Rounds();
         Console.WriteLine($"{checks:N0} assertions passed, including 180 full matches, scoring fixtures and UI checks.");
     }

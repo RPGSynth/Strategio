@@ -10,6 +10,8 @@ namespace Strategio
     {
         const int PerPage = 9;
         const string FinalHint = "Final round. Place a shape to end your turn.";
+        string OpeningHint => Game.Setup.PlagueEnabled ? "Round 1. You can attack only the Plague." :
+            "Round 1. Rivals are safe from attack.";
         bool territory, removing, fortifying, dragging, labels;
         Cell? marked;
         // A preview is purely visual. Keep the match and its next draw untouched
@@ -106,11 +108,15 @@ namespace Strategio
             notice = "";
         }
         bool CanAim(bool shield) => Game.CanUseTactics && (Game.Map.Plagued > 0 ||
-            (shield ? Game.TileCount(Game.Seat) > 0 : Game.Filled > Game.TileCount(Game.Seat)));
+            (shield ? Game.TileCount(Game.Seat) > 0 : Game.CanAttackPlayers && Game.Filled > Game.TileCount(Game.Seat)));
         void Aim(bool shield)
         {
             if (!Game.CanUseTactics) { Note(FinalHint); return; }
-            if (!CanAim(shield)) { Note("No target available."); return; }
+            if (!CanAim(shield))
+            {
+                Note(!shield && !Game.CanAttackPlayers ? OpeningHint : "No target available.");
+                return;
+            }
             marked = null;
             if (shield) { fortifying = !fortifying; removing = false; }
             else { removing = !removing; fortifying = false; }
@@ -351,10 +357,12 @@ namespace Strategio
                     }
                 }
             string hint = zoom > 0 ? "Middle-drag or arrows to pan    /    R to fit" : "Scroll to zoom    /    Q and E rotate    /    F flips";
+            if (Game.CanUseTactics && !Game.CanAttackPlayers && zoom == 0) hint = OpeningHint;
             if (Game.FinalRound) hint = FinalHint;
             if (Game.SingleFallback) hint = "No shape fits. Place a single tile with any shape.";
             if (Game.Finished) hint = "Match complete";
-            if (removing) hint = "Siege   /   Pick an outlined target, then place your shape beside it.";
+            if (removing) hint = Game.CanAttackPlayers ? "Siege   /   Pick an outlined target, then place your shape beside it." :
+                "Siege   /   Choose a black piece. Rivals are safe in round 1.";
             if (fortifying) hint = Game.Setup.PlagueEnabled ? "Fortify   /   Choose your own piece or a black piece." :
                 "Fortify   /   Choose one of your pieces.";
             if (tactical && !eligible && aimed == 0)
@@ -452,6 +460,9 @@ namespace Strategio
                     if (!Reviewing) DrawPreview(anchor, valid, false);
                 }
             }
+            if (!Reviewing && !tactical && !inspectingGrowth && Game.CanUseTactics && !Game.CanAttackPlayers &&
+                hovered > 0 && Game.Board[target.x, target.y] != Game.Seat)
+                hint = OpeningHint;
             if (Reviewing)
             {
                 DrawPreview(pendingAnchor.Value, true, true);

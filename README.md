@@ -73,9 +73,10 @@ For both siege and fortification, the selected shape must fit on empty squares a
 | Pierce shield | Remove the shield and the target | 2 | 0 |
 | Fortify | Sacrifice your shape to shield the target | 0 | 0 |
 
+- **Round one** gives everyone a turn before rivals can attack their pieces or shields. You can still attack the Plague and fortify a valid target. A one-round game is build-only.
 - **Attack** a rival or black piece with an equal or larger shape. Your attacking shape stays on the board. If the target has a shield, choose **Break** or **Pierce** before confirming. A piece that loses its shield is immediately open to attack.
 - **Fortify** one of your pieces or a black piece with any fitting shape. Your selected shape disappears. Only the target gains a shield. Shields last until broken and cannot stack. Other pieces can still be attacked while you owe skips.
-- **Penultimate round** allows every tactic except piercing a rival's shield. You can fortify and still build on your last turn. **Final round** allows only building, even against the Plague. Existing skips resolve automatically.
+- **Penultimate round** leaves too little time to pierce a rival's shield. You can fortify and still build on your last turn. **Final round** allows only building, even against the Plague. Existing skips resolve automatically.
 - **Scout** spends a shape to see the territory map and scores. Other players can look away while the scout reviews the map. End scouting to hide it and hand over the board. During normal play the roster shows tile counts.
 - **Pass** discards your selected shape. Pass and Scout are unavailable in the final round.
 

@@ -14,10 +14,32 @@ import torch
 from arena import INFO_SIZE, Arena, row_bytes, sample_board
 from monitor import _Run
 from network import CHECKPOINT_VERSION, Inference, Network
-from train import CudaUpdate, GAME_RULES, Replay, arguments, train, update
+from train import CudaUpdate, GAME_RULES, Replay, arguments, import_v3_weights, train, update
 
 
 class Tests(unittest.TestCase):
+    def test_import_retires_opener_and_starts_attack_permission_neutral(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "old.pt"
+            source = Network(8, 4)
+            dest = Network(8, 4)
+            torch.save(dict(version=3, counts=dict(step=51), model=source.state_dict()), path)
+            original = path.read_bytes()
+            self.assertEqual(import_v3_weights(dest, path), 51)
+            for key, tensor in source.state_dict().items():
+                expected = tensor.clone()
+                if key == "context.0.weight":
+                    expected[:, [29, 95]] = 0
+                torch.testing.assert_close(dest.state_dict()[key], expected)
+            self.assertEqual(original, path.read_bytes())
+            with patch("sys.argv", ["train.py", "--run", folder, "--init-from", str(path), "--resume"]):
+                with patch("sys.stderr", new_callable=StringIO), self.assertRaises(SystemExit):
+                    arguments()
+            with patch("sys.argv", ["train.py", "--run", folder, "--cpu", "--resume"]):
+                (Path(folder) / "latest.pt").write_bytes(original)
+                with self.assertRaisesRegex(ValueError, "Incompatible checkpoint"):
+                    train(arguments())
+
     def test_cli_requires_search_and_continuous_self_play(self):
         for flags in (("--sims", "0"), ("--sims", "-1"), ("--search-every", "12"),
                       ("--eval-every", "5"), ("--eval-seed", "42"), ("--evaluate",)):
@@ -48,7 +70,7 @@ class Tests(unittest.TestCase):
             log.write_text(json.dumps(history) + "\n")
             stale = a.run / "best.pt"
             stale.write_bytes(b"obsolete file must never be loaded")
-            torch.save(dict(version=3, model=model.state_dict(), optimizer=opt.state_dict(),
+            torch.save(dict(version=CHECKPOINT_VERSION, model=model.state_dict(), optimizer=opt.state_dict(),
                             counts=old, metrics=metrics, elapsed=4., config=dict(search_every=12, eval_every=5)),
                        a.run / "latest.pt")
 

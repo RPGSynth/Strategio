@@ -105,8 +105,8 @@ namespace Strategio
                         }
                         else if (!tactics)
                         {
-                            Row(0, "Take turns", "You get the same shapes. Automatic deals aim for 100% coverage.",
-                                "The opener rotates. In the final round, build unless you owe a skip.");
+                            Row(0, "Take turns", "Everyone gets the same shapes. The opener rotates each round.",
+                                "No attacks on rivals in round 1. The final round is for building.");
                             Row(1, "Preview your move", "Rotate with Q or E and flip with F. Click a square to preview.",
                                 "Click again to reposition. Confirm with Enter or cancel with Esc.");
                             Row(2, "Score each pocket separately", "An intact wall blocks all horizontal and vertical paths to the edge.",
@@ -122,8 +122,8 @@ namespace Strategio
                         {
                             Row(0, "Siege   /   X or right-click", "Place an equal or larger shape beside a rival or black piece.",
                                 "Your shape stays. Remove an unshielded target. Skip once for a rival.");
-                            Row(1, "Consecutive attacks", "Rivals can hit your other pieces before your next turn.",
-                                "Only a shield protects a piece, even while you skip turns.");
+                            Row(1, "Opening round", "You can attack or shield the Plague from the start. In round 1,",
+                                "no one can attack another player's pieces.");
                             Row(2, "Attacking a shield", "Skip one turn to break a rival's shield or two to remove the piece",
                                 "as well. You never skip a turn for attacking a black piece.");
                             Row(3, "Fortify   /   G", "Sacrifice a shape beside your own piece or a black piece.",

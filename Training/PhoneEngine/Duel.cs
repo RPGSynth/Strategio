@@ -191,10 +191,10 @@ sealed class Duel
             shape => shape.Cells.All(game.Hand.Cells.Contains));
         return new
         {
-            rulesVersion = "4.7",
+            rulesVersion = "4.8",
             width, height, watch, plague = game.Setup.PlagueEnabled, seat = game.Seat, turn = game.Turn, total = game.TotalTurns,
             round = game.Round, rounds = game.Setup.Deal, finished = game.Finished, scouting = game.Scouting,
-            finalRound = game.FinalRound, singleFallback = game.SingleFallback,
+            finalRound = game.FinalRound, canAttackPlayers = game.CanAttackPlayers, singleFallback = game.SingleFallback,
             board, ids, shields, pierceable,
             skipsNext = new[] { game.SkipsNext(Human), game.SkipsNext(Ai) },
             skipCount = new[] { game.SkipCount(Human), game.SkipCount(Ai) },

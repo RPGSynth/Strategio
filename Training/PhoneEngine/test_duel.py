@@ -38,7 +38,8 @@ class PhoneEngineTests(unittest.TestCase):
                 for plague in (False, True):
                     with self.subTest(width=width, height=height, plague=plague):
                         state = self.start(19, width, height, plague)
-                        self.assertEqual(state["rulesVersion"], "4.7")
+                        self.assertEqual(state["rulesVersion"], "4.8")
+                        self.assertFalse(state["canAttackPlayers"])
                         per_round = 8 if plague else 6
                         rounds = width * height // per_round
                         self.assertEqual(state["rounds"], rounds)
@@ -60,10 +61,14 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertAlmostEqual(struct.unpack_from("<f", row, 4*8)[0], state["plagueScore"]/scale, places=5)
         self.assertEqual(struct.unpack_from("<h", row, 384+10)[0], 1)
         self.assertEqual(struct.unpack_from("<f", row, 4*19)[0], state["skipCount"][1-state["seat"]])
+        self.assertEqual(struct.unpack_from("<f", row, 4*29)[0], 0)  # No opening-player signal.
+        self.assertEqual(struct.unpack_from("<f", row, 4*95)[0], int(state["canAttackPlayers"]))
         for i in range(24):
             action = struct.unpack_from("<32h", row, 384+64*i)
             if state["finalRound"] and action[5]:
                 self.assertEqual(action[6], 1)  # Build only on every playable final slot.
+            if state["round"] == 1 and action[7]:
+                self.assertEqual(action[29], 1)  # Only black targets can be attacked.
             if action[23]:  # Pierce is a distinct attack on a shielded target.
                 self.assertTrue(action[7] and action[22])
                 y, x = divmod(action[24] - 1, SIDE)
@@ -212,7 +217,7 @@ class PhoneEngineTests(unittest.TestCase):
                     return out
         self.fail("Engine did not select a legal orientation.")
 
-    def black_target(self, state, kind, shielded=False):
+    def tactic_target(self, state, kind, shielded=False, owner=-2):
         # Find a legal placement independently of the sampled AI actions.
         w, h = state["width"], state["height"]
         for slot, shape in enumerate(state["tray"]):
@@ -226,12 +231,39 @@ class PhoneEngineTests(unittest.TestCase):
                             if not (0 <= u < w and 0 <= v < h):
                                 continue
                             id_ = state["ids"][v*w+u]
-                            if id_ >= 0 or (id_ in state["shields"]) != shielded:
+                            if state["board"][v*w+u] != owner or (id_ in state["shields"]) != shielded:
                                 continue
                             if kind in (1, 4) and len(cells) < state["ids"].count(id_):
                                 continue
                             return dict(slot=slot, x=x, y=y, kind=kind, targetX=u, targetY=v)
-        self.fail("No suitable black target.")
+        self.fail(f"No suitable target for owner {owner}.")
+
+    def test_player_attacks_unlock_in_round_two(self):
+        for plague in (False, True):
+            with self.subTest(plague=plague):
+                # Crimson opens. Azure has the last slot of round 1 and the first of round 2.
+                state = self.ai(self.start(1, width=16, height=16, plague=plague), build_only=True)
+                self.assertEqual((state["seat"], state["round"]), (0, 1))
+                self.assertFalse(state["canAttackPlayers"])
+                attack = self.tactic_target(state, 1, owner=1)
+                for kind in (1, 4):
+                    denied = self.send("move", **dict(attack, kind=kind))
+                    self.assertIn("round 2", denied["error"].lower())
+                    self.assertEqual(self.send("state"), state)
+                discard = 0 if attack["slot"] else 1
+                after = self.send("move", kind=3, slot=discard)
+                self.check_turn(state, after)
+                self.assertEqual((after["seat"], after["round"]), (0, 2))
+                self.assertTrue(after["canAttackPlayers"])
+                # In Classic the same placement and target are now legal. In Plague
+                # a fresh black tile may cover the preview, so find an open edge.
+                if plague:
+                    attack = self.tactic_target(after, 1, owner=1)
+                elif discard < attack["slot"]:
+                    attack["slot"] -= 1
+                struck = self.send("move", **attack)
+                self.check_turn(after, struck)
+                self.assertEqual(struck["lastMove"]["target"], 1)
 
     def test_plague_opens_and_restarts_after_a_wipeout(self):
         state = self.start(0)
@@ -242,7 +274,7 @@ class PhoneEngineTests(unittest.TestCase):
         self.assertEqual(state["black"], len(state["lastBlack"]))
         self.assertEqual({state["ids"][i] for i in state["lastBlack"]}, {-1})
         self.assertFalse(state["shields"])
-        command = self.black_target(state, 1)
+        command = self.tactic_target(state, 1)
         self.assertIn("error", self.send("move", **dict(command, kind=4)))
         after = self.send("move", **command)
         self.check_turn(state, after)
@@ -333,7 +365,7 @@ class PhoneEngineTests(unittest.TestCase):
         for size, seed, kind in ((12, 2, 1), (12, 2, 4), (8, 5, 1), (8, 5, 4)):
             with self.subTest(size=size, kind=kind):
                 initial = self.start(seed, width=size, height=size)
-                state = self.send("move", **self.black_target(initial, 2))
+                state = self.send("move", **self.tactic_target(initial, 2))
                 self.check_turn(initial, state)
                 self.assertEqual(state["tiles"][0], 0)
                 self.assertEqual(state["shields"], [-1])
@@ -346,7 +378,7 @@ class PhoneEngineTests(unittest.TestCase):
                         state = self.send("move", slot=largest, kind=3)
                 self.assertEqual(state["shields"], [-1])
                 self.assertIn(-1, state["pierceable"])
-                action = self.black_target(state, kind, shielded=True)
+                action = self.tactic_target(state, kind, shielded=True)
                 self.assertIn("error", self.send("move", **dict(action, kind=2)))
                 if size == 8:  # Only one future turn left.
                     self.assertEqual(state["round"], state["rounds"] - 1)
@@ -372,7 +404,7 @@ class PhoneEngineTests(unittest.TestCase):
             # Crimson opens, then Azure would normally play twice in a row.
             state = self.ai(self.start(1), build_only=True)
             self.assertEqual(state["seat"], 0)
-            command = self.black_target(state, kind)
+            command = self.tactic_target(state, kind)
             target = state["ids"][command["targetY"]*state["width"] + command["targetX"]]
             self.assertIn("error", self.send("move", **dict(command, targetY=-1)))
             self.assertIn("error", self.send("move", **dict(command, x=20)))
@@ -397,7 +429,7 @@ class PhoneEngineTests(unittest.TestCase):
                 self.assertEqual(after["seat"], 0)
                 self.assertEqual(after["pierceable"], [])
                 # This contact would otherwise permit a legal attack or reinforcement.
-                contact = self.black_target(after, 1)
+                contact = self.tactic_target(after, 1)
                 for closed in range(1, 6):
                     denied = self.send("move", **dict(contact, kind=closed))
                     self.assertIn("Final round", denied["error"])

@@ -104,7 +104,13 @@ static partial class Tests
         Check(original.Board[tip.x,tip.y] == -1 && original.Place(Cell.zero) && SamePosition(original,m),
             "Forks convert independently");
         Pick(m,1);
-        Check(m.Siege(tip,tip + converted) && m.TileCount(0) == 3 && m.SizeOf(large) == 3 &&
+        Check(m.CanPlace(tip + converted) && !m.Siege(tip, tip + converted),
+            "An opening Plague breach does not expose a rival's surviving fragment to an early siege");
+        Pick(m,3);
+        Check(m.Pass() && m.Seat == 1 && m.Round == 2 && m.LastGrowth == Plague.Growth.Convert &&
+            m.SizeOf(large) == 2 && m.SizeOf(small) == 1, "The next outbreak takes one tile from the larger remnant");
+        Pick(m,1);
+        Check(m.Siege(tip, Beside(m, tip)) && m.TileCount(0) == 2 && m.SizeOf(large) == 2 &&
             m.PieceId[converted.x,converted.y] == -2 && original.TileCount(0) == 4, "Only the targeted fragment is removed");
     }
     static void PlagueTactics()
@@ -117,7 +123,8 @@ static partial class Tests
         Pick(attack, 3);
         var first = Beside(attack, target);
         var predicted = attack.Fork();
-        Check(attack.Siege(target, first) && !attack.PieceId.Cast<int>().Contains(-1) && attack.TileCount(0) == 3 &&
+        Check(!attack.CanAttackPlayers && attack.Siege(target, first) &&
+            !attack.PieceId.Cast<int>().Contains(-1) && attack.TileCount(0) == 3 &&
             attack.LastGrowth == Plague.Growth.Seed && attack.LastBlack.Count == 1 &&
             attack.LastBlack.All(c => attack.PieceId[c.x, c.y] == -2) && !attack.Fortified(-2) &&
             attack.Map.Plagued == attack.LastBlack.Count && attack.Turn == 1 && !attack.SkipsNext(0),
@@ -298,6 +305,8 @@ static partial class Tests
             var victim = new Cell(3, 3);
             Pick(m, 1);
             if (!m.Place(victim)) continue;
+            Pick(m, 3);
+            Check(m.Pass(), "Keep the singleton for a second-round attack");
             Pick(m, 1);
             var anchor = new Cell(3, 4);
             var branch = m.Fork();

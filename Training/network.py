@@ -3,7 +3,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-CHECKPOINT_VERSION = 3  # Separate shield-breaking and piercing attacks, counted skips.
+CHECKPOINT_VERSION = 4  # Opener identity retired, current attack permission added.
 
 
 class Block(nn.Module):

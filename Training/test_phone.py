@@ -100,7 +100,7 @@ class PhoneTests(unittest.TestCase):
         for plague in (False, True):
             with self.subTest(plague=plague):
                 duel = self.call("start", width=8, height=8, plague=plague, watch=True, revision=revision)
-                self.assertEqual(duel["state"]["rulesVersion"], "4.7")
+                self.assertEqual(duel["state"]["rulesVersion"], "4.8")
                 self.assertEqual(duel["state"]["rounds"], 8 if plague else 10)
                 self.assertEqual(duel["state"]["turn"], 0)
                 self.assertEqual(duel["state"]["scores"], [0, 0])
@@ -122,11 +122,14 @@ class PhoneTests(unittest.TestCase):
                     self.assertEqual(state["replies"], [])
                     if state["finished"]:
                         break
+                    self.assertEqual(state["canAttackPlayers"], 1 < state["round"] < state["rounds"])
                     seats.add(state["seat"])
                     duel = self.call("next", revision=revision)
                     self.assertEqual(duel["state"]["turn"], state["turn"] + 1 + len(duel["state"]["skipped"]))
                     self.assertEqual(duel["state"]["lastMove"]["seat"], state["seat"])
                     next_state = duel["state"]
+                    if state["round"] == 1 and next_state["lastMove"]["kind"] in (1, 4):
+                        self.assertEqual(next_state["lastMove"]["target"], -2)
                     draws = {next_state["ids"][i] for i in next_state["lastBlack"]}
                     slots = len(next_state["skipped"]) + int(not next_state["finished"])
                     self.assertEqual(len(draws) + len(next_state["lastShieldBreaks"]), slots if plague else 0)

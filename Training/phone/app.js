@@ -40,6 +40,8 @@ store(clientKey,client);
 let game, policy, revision, busy = false, inGame = false, connected = false;
 let slot = 0, transform = 0, kind = 0, aim = null, target = null, map = false, zoom = false, toastTimer;
 const labels = ["Confirm build","Confirm attack","Confirm shield","Confirm pass","Confirm pierce","Confirm scout"];
+const openingRule="Players can attack each other from round 2.";
+const openingNote=g=>openingRule+(g.plague?" The Plague can be attacked or shielded now.":"");
 const prefersPlague = () => $("plague").getAttribute("aria-checked") === "true";
 function toast(text) {
   clearTimeout(toastTimer);
@@ -75,6 +77,7 @@ $("help").onclick=()=>dialog("How to play",
   "<p><strong>In a human duel you play Azure.</strong> Choose a blue piece, rotate or flip it, then tap a square to preview. Tap again to adjust. Cancel clears the preview for free. Confirming spends the shape and makes the move final.</p>"+
   "<p><strong>Large boards.</strong> Tap Zoom to enlarge your preview or the latest move. Drag to pan, then tap Fit to see the whole board.</p>"+
   "<p><strong>Deal size.</strong> Each player gets one shape per round. There is one round for every six board squares, or eight with the Plague. The deal splits leftover squares evenly by enlarging some shapes. If the board has an odd number of squares, one stays unallocated. Skips, tactics and tight spaces can leave more squares open.</p>"+
+  "<p><strong>Opening round.</strong> "+openingRule+" You can attack or shield the Plague in round 1.</p>"+
   "<p><strong>Attack.</strong> In Tactics, preview your shape beside a red or black piece of equal or smaller size. Tap the target, then confirm. An unshielded target disappears and your shape stays. Skip your next turn against red. Attacking black costs no future turns.</p>"+
   "<p><strong>After a hit.</strong> Losing a piece leaves your other pieces open to attack immediately. A shield protects only the piece you reinforce.</p>"+
   "<p><strong>Shielded targets.</strong> Break removes only the shield. Pierce removes both shield and piece. Against red, Break costs one future turn and Pierce requires two. Against black, both cost zero future turns. Your attacking shape stays.</p>"+
@@ -165,7 +168,7 @@ async function request(op, params={}, enter=false) {
     schedule();
   }
 }
-function previousRules(){return game && game.rulesVersion!=="4.7"}
+function previousRules(){return game && game.rulesVersion!=="4.8"}
 async function connect() {
   if(!/^[a-zA-Z0-9_-]{32}$/.test(key))return blocked();
   await request("status",{},autoWatch||read("playing")==="yes");
@@ -302,6 +305,7 @@ function overlay() {
   function targetError(i) {
     const owner=board[i],id=ids[i];
     if(kind===1 || kind===4) {
+      if(!game.canAttackPlayers && owner!==-2)return openingRule;
       if(owner!==1 && owner!==-2)return game.plague?"Choose a red or black piece.":"Choose a red piece.";
       if(kind===4 && !game.shields.includes(id))return "Pierce requires a shielded target.";
       if(kind===4 && !game.pierceable.includes(id))return "Piercing a red shield requires two future turns.";
@@ -489,6 +493,7 @@ function showWatch(g){
   const mode=g.plague?(g.black?"Plague on":"Plague cleared"):"Classic";
   const detail=map && g.plague?"Plague · "+g.black+" tiles + "+fmt(g.plagueScore-g.black)+" territory.":
     g.finalRound && !done?"Final round · build only. Scheduled skips still apply.":
+    g.round===1?openingNote(g):
     "AI vs AI · "+g.width+" × "+g.height+" · "+mode;
   const tie=g.plague && g.topScore===g.plagueScore?"The Plague wins ties. ":"";
   byId("last",done?tie+(running?"A new match starts soon.":map?detail:"Tap New game to watch another."):detail);
@@ -533,7 +538,7 @@ function render(){
   const replies=g.replies||[];
   const action=replies.length?"Crimson "+replies.map(moveName).join(", then ")+".":g.finished?"Match complete.":
     g.scouting?"Scouting spends your selected piece.":g.turn===0?(g.plague?"":"You play first."):"You play again.";
-  byId("last",(action+skipNote(g)+growthNote(g)).trimStart());
+  byId("last",(action+skipNote(g)+growthNote(g)+(g.round===1&&!end?" "+openingNote(g):"")).trimStart());
   if(end){
     byId("turn",g.scouting?"Scouting":({human:"You win",ai:"Crimson wins",plague:"The Plague wins",shared:"Shared victory"})[g.winner]);
     byId("handStatus",g.scouting?"Exact scores":"Final scores");
@@ -571,18 +576,19 @@ $("map").onclick=()=>{map=!map;render()};
 $("tactics").onclick=()=>{
   if(game.finalRound)return;
   const black=game.black?" or black":"";
-  const attackable=owner=>owner===-2 || owner===1;
+  const attackable=owner=>owner===-2 || (owner===1 && game.canAttackPlayers);
   const canAttack=game.board.some(attackable);
   const canPierce=game.pierceable.length>0;
   const canShield=game.ids.some((id,i)=>(game.board[i]===0||game.board[i]===-2) && !game.shields.includes(id));
+  const targets=game.canAttackPlayers || !game.black?"red"+black:"black";
   const items=[
-    [1,"Attack","Remove a red"+black+" piece or break only its shield. Your shape stays.",!canAttack],
+    [1,"Attack","Remove a "+targets+" piece or break only its shield. Your shape stays.",!canAttack],
     [4,"Pierce shield","Remove both shield and piece. Your shape stays.",!canPierce],
     [2,"Reinforce","Sacrifice your shape to shield a blue"+black+" piece. You keep your next turn.",!canShield],
     [3,"Pass turn","Discard your selected piece.",false],
     [5,"Scout territory","Reveal both scores and the territory map for this turn.",false]
   ];
-  const cost="Against red, Attack skips one turn and Pierce skips two."+
+  const cost=(game.canAttackPlayers?"Against red, Attack skips one turn and Pierce skips two.":openingRule)+
     (game.black?" <strong>Black targets cost no future turns.</strong>":"");
   dialog("Tactics",'<p>Touch an edge of your target. Attacks require an equal or larger shape. '+cost+'</p>'+
     items.map(([id,name,desc,off])=>'<button data-tactic="'+id+'" '+(off?'disabled':'')+'>'+name+'<small>'+desc+'</small></button>').join(""),null);

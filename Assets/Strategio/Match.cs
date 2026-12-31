@@ -208,8 +208,10 @@ namespace Strategio
         public bool CanAct => !Finished && !Scouting;
         // The last round is build-only, including against black pieces.
         public bool CanUseTactics => CanAct && !FinalRound;
+        // Everyone gets an opening turn before attacks on other players begin.
+        public bool CanAttackPlayers => CanUseTactics && Round > 1;
         // A rival's shield needs two later turns. Black targets never cost a skip.
-        public bool CanPierce => CanUseTactics && Setup.Deal - Round >= 2;
+        public bool CanPierce => CanAttackPlayers && Setup.Deal - Round >= 2;
         public bool CanPierceTarget(Cell target) => CanUseTactics && InBounds(target) &&
             (Board[target.x, target.y] == Plague.Black ||
              (CanPierce && Board[target.x, target.y] >= 0 && Board[target.x, target.y] != Seat));
@@ -570,6 +572,7 @@ namespace Strategio
                 return Fortified(id) ? "This piece already has a shield." : null;
             }
             if (owner == Seat) return "Attack a rival or the Plague.";
+            if (owner != Plague.Black && !CanAttackPlayers) return "Attacks on rivals begin in round 2.";
             if (pierce && !Fortified(id)) return "Choose a shielded piece to pierce.";
             if (pierce && !CanPierceTarget(target)) return "Piercing a rival's shield requires two future turns to skip.";
             if (Footprint.Cells.Length < SizeOf(id)) return "Place at least " + SizeOf(id) + " tiles to attack.";
